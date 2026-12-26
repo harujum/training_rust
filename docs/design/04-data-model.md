@@ -42,10 +42,22 @@ CREATE TABLE daily_bars (
   open REAL, high REAL, low REAL, close REAL,
   volume        REAL,
   turnover_jpy  REAL,
-  adj_factor    REAL NOT NULL DEFAULT 1.0,
+  adj_factor    REAL NOT NULL,     -- AdjFactor
+  ex_right_type INTEGER,           -- ExRT。1 分割、2 併合、3 ライツイシュー
   PRIMARY KEY (code, date)
 ) WITHOUT ROWID;
 CREATE INDEX idx_daily_bars_date ON daily_bars(date);
+
+-- 株価指標（J-Quants が計算した値を単位も含めてそのまま保存）
+CREATE TABLE valuations_daily (
+  code TEXT NOT NULL, date TEXT NOT NULL,
+  eps REAL, fwd_eps REAL, bps REAL,
+  roe REAL,                        -- 小数。0.2310 は 23.1%
+  per REAL, fwd_per REAL, pbr REAL,
+  mkt_cap_mil REAL,                -- 百万円
+  PRIMARY KEY (code, date)
+) WITHOUT ROWID;
+CREATE INDEX idx_valuations_date ON valuations_daily(date);
 
 CREATE TABLE index_bars (
   index_id TEXT NOT NULL, date TEXT NOT NULL,
@@ -67,8 +79,7 @@ CREATE TABLE disclosures (
   period_start  TEXT, period_end TEXT,   -- CurPerSt, CurPerEn
   fy_end        TEXT, next_fy_end TEXT,  -- CurFYEn, NxtFYEn
   sales INTEGER, op INTEGER, ordinary INTEGER, np INTEGER,       -- 期首からの累計
-  total_assets INTEGER, equity INTEGER, cfo INTEGER,             -- equity は自己資本
-  shares_out INTEGER, shares_treasury INTEGER,                   -- ShOutFY, TrShFY
+  total_assets INTEGER, equity INTEGER, cfo INTEGER,             -- equity は自己資本（ShEq）
   f_sales INTEGER, f_op INTEGER, f_np INTEGER, f_div REAL,       -- fy_end の期の予想
   nf_sales INTEGER, nf_op INTEGER, nf_np INTEGER, nf_div REAL,   -- next_fy_end の期の予想
   raw_json      TEXT NOT NULL      -- 全項目。列を増やすときに再取得しなくて済む
@@ -118,21 +129,25 @@ CREATE TABLE sync_queue (
 `AdjFactor` は権利落ち日の行に入る（1株を2株に分割なら 0.5）。基準日 T から見た日付 d の値は次のとおり。
 
 ```text
-係数(d, T)        = d より後、T 以前にある AdjFactor をすべて掛けた値
-調整済み株価(d)   = 株価(d) × 係数(d, T)
-調整済み出来高(d) = 出来高(d) ÷ 係数(d, T)
+価格係数(d, T)    = d より後、T 以前にある AdjFactor をすべて掛けた値
+出来高係数(d, T)  = 同上。ただし ex_right_type = 3（ライツイシュー）の日は 1 とみなす
+調整済み株価(d)   = 株価(d) × 価格係数(d, T)
+調整済み出来高(d) = 出来高(d) ÷ 出来高係数(d, T)
 ```
 
-T より後の分割は使わない。使うと、過去時点の再現に未来の情報が混ざる。
+T より後の分割は使わない。使うと、過去時点の再現に未来の情報が混ざる。売買代金は調整しない。
 
-検証用に、最新日を T としたときの値が API の `AdjC` と一致することを手元で確認する。
+API の `AdjC` との照合には注意が2つある。
+
+- `AdjC` は小数第1位までに丸められている。
+- Free では直近12週間の分割を取得できないが、`AdjC` には反映済みである。このため、その間に分割した銘柄では値が一定の倍率でずれる。照合は「比が銘柄ごとに一定か」で行う。
 
 ## 財務データの読み方
 
 - **累計を直近4四半期に直す**: FY はそのまま使う。1Q〜3Q は `今期累計 + 前期FY − 前年同期累計`。決算期変更で期間が12か月でない場合は計算しない。
 - **予想の選び方**: まだ本決算が出ていない最も近い決算期を対象にし、その期の予想を新しい開示から順に探す。本決算の短信では翌期予想（`NxF*`）、それ以外では当期予想（`F*`）に入る。
-- **株式数**: `shares_out − shares_treasury` を使い、期末より後の分割を反映する（株式数 ÷ 係数）。期末から開示日までに分割があった場合は、どちらの基準か判断できないため計算しない（`split_ambiguous`）。
-- **1株あたりの予想配当**: 開示日より後に分割があれば、係数を掛けて今の株数に合わせる。
+- **1株あたりの予想配当**: 開示日より後の分割は、価格係数を掛けて反映する。期初から開示日までに分割があった場合、分割前後どちらの株数で書かれたかは会社によって異なり判断できないため、計算しない（`split_ambiguous`）。
+- **開示の反映日**: 開示された日の**翌営業日**の指標から使う。J-Quants の株価指標も同じ扱いなので、両者の時点がそろう。取引終了後の開示を、その日の終値と組み合わせてしまうことも防げる。
 
 ## 同期の手順
 
@@ -140,16 +155,17 @@ T より後の分割は使わない。使うと、過去時点の再現に未来
 flowchart TD
   A[カレンダー更新] --> B[銘柄一覧]
   B --> C[未取得日を sync_queue に登録]
-  C --> D[日足・財務・TOPIX を日付ごとに取得]
+  C --> D[日足・株価指標・財務を日付ごとに取得]
   D --> E{検査}
   E -- 合格 --> F[1日分を1トランザクションで保存<br/>queue から削除]
   E -- 不合格 --> G[保存せず記録]
   F --> H[指標を計算して保存]
 ```
 
+- 銘柄一覧は、初回は月1日分、その後は毎営業日取得する。過去分の変更日は月単位の精度になる。
 - **日付単位**で取得する。全銘柄を1日ずつ取るほうが、銘柄ごとに取るより要求回数が少ない。
 - **何度実行しても同じ結果になる**よう、主キーで上書き保存する。
-- 取得できる範囲の直近5営業日は毎回取り直し、後からの訂正を取り込む。財務は `cursor` で差分を取る。
+- 取得できる範囲の直近5営業日は毎回取り直し、後からの訂正を取り込む。財務の `cursor` による差分取得は Premium 専用なので使わない。
 - 実行の目安は、Free では1日1回（時刻は問わない）。有料プランでは1日2回とし、18:30ごろに速報を、翌朝6:00ごろに確定した財務を取り込む。OS のスケジューラーから `kabu sync` を呼ぶ。
 - 同時に2つ動かないよう、ロックファイルを使う。
 

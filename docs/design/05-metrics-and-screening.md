@@ -21,12 +21,12 @@ aliases = ["PER", "株価収益率", "forward PE"]
 category = "valuation"
 unit = "x"
 decimals = 1          # 表示時の小数の桁数
-description = "時価総額が、会社予想の当期純利益の何倍かを示す。"
-formula = "market_cap_jpy / 予想当期純利益"
+description = "株価が、会社予想の1株当たり利益の何倍かを示す。"
+formula = "株価 / 予想EPS（J-Quants の FwdPER）"
 interpretation = "低いほど利益に対して割安。業種差が大きいので、同業種内の順位も見る。"
 caveats = ["一時的な利益で低く見えることがある", "予想を出さない会社は計算できない"]
-requires = ["daily_bars", "disclosures"]
-null_when = ["negative_base", "no_forecast", "split_ambiguous"]
+requires = ["valuations_daily"]
+null_when = ["negative_base", "no_forecast", "source_null"]
 ```
 
 **単位は ID の末尾に入れる。** AI が 0.15 と 15% を取り違えるのを防ぐためである。
@@ -59,19 +59,21 @@ null_when = ["negative_base", "no_forecast", "split_ambiguous"]
 
 ### 割安さ
 
+配当利回り以外は、J-Quants が計算した株価指標（`/equities/valuation`）を使い、単位だけをそろえる。
+
 | ID | 定義 |
 |---|---|
-| `market_cap_jpy` | 終値 × 自己株式を除く株式数 |
-| `per_actual_x` | 時価総額 ÷ 純利益（TTM） |
-| `per_forward_x` | 時価総額 ÷ 予想純利益 |
-| `pbr_x` | 時価総額 ÷ 自己資本 |
-| `dividend_yield_forward_pct` | 予想年間配当 ÷ 終値 |
+| `market_cap_jpy` | `MktCap` × 1,000,000。自己株式を除く |
+| `per_actual_x` | `PER`（直近12か月の実績） |
+| `per_forward_x` | `FwdPER`（会社予想） |
+| `pbr_x` | `PBR` |
+| `dividend_yield_forward_pct` | 予想年間配当 ÷ 終値（自前で計算） |
 
 ### 収益性と安全性
 
 | ID | 定義 |
 |---|---|
-| `roe_pct` | 純利益（TTM） ÷ 自己資本（直近と1年前の平均） |
+| `roe_pct` | `ROE` × 100。純利益（TTM） ÷ 自己資本の期首期末平均（J-Quants が計算） |
 | `op_margin_pct` | 営業利益（TTM） ÷ 売上高（TTM） |
 | `equity_ratio_pct` | 自己資本 ÷ 総資産 |
 | `cfo_margin_pct` | 営業キャッシュフロー ÷ 売上高（直近の本決算） |
@@ -85,8 +87,6 @@ null_when = ["negative_base", "no_forecast", "split_ambiguous"]
 | `op_forecast_revision_pct` | 同じ期の最新予想 ÷ 最初の予想 − 1 |
 | `op_progress_pct` | 営業利益の累計 ÷ 通期予想 |
 
-株価指標は、API の `/equities/valuation` を使わず自前で計算する。利用できるプランが未確認で、株式数の基準も異なりうるためである。使えるプランなら検算に利用する。
-
 ## 欠損の扱い
 
 計算できない値は `NULL` とし、理由を記録する。
@@ -98,9 +98,12 @@ null_when = ["negative_base", "no_forecast", "split_ambiguous"]
 | `no_statement` `no_forecast` | 決算、予想が無い |
 | `negative_base` | 分母が0以下で、比率に意味が無い（赤字の PER など） |
 | `irregular_period` | 決算期変更のため期間が揃わない |
-| `split_ambiguous` | 分割の反映状況を判断できない |
+| `split_ambiguous` | 予想配当に分割が反映済みか判断できない |
 | `not_applicable` | 銀行の営業利益のように、項目自体が無い |
+| `source_null` | J-Quants の値が空で、理由を特定できない |
 | `dataset_unavailable` | プランの対象外 |
+
+J-Quants の株価指標が空の場合、`EPS`（予想なら `FwdEPS`）が0以下なら `negative_base`、`FwdEPS` が空なら `no_forecast`、それ以外は `source_null` とする。
 
 ## 条件の書式
 
@@ -129,7 +132,7 @@ JSON と TOML は同じ構造にする。MCP では JSON、保存ファイルで
 | 項目 | 決まり |
 |---|---|
 | `as_of` | `latest` または日付。休場日なら直前の営業日を使い、そのことを応答に記す |
-| `universe` | 省略時はプライム、スタンダード、グロースの普通株 |
+| `universe` | 省略時はプライム、スタンダード、グロースの普通株（判定方法は [03](03-data-sources.md)） |
 | `where` | `all`（すべて満たす）と `any`（いずれか満たす）。深さ4、条件30個まで |
 | `op` | `lt` `lte` `gt` `gte` `between`（両端を含む） |
 | `as: "percentile"` | 値ではなく順位で比べる。0〜100で、値が大きいほど大きい。`within` は `universe`（既定）か `sector33` |
@@ -151,4 +154,4 @@ JSON と TOML は同じ構造にする。MCP では JSON、保存ファイルで
 
 ## 過去時点で使うときの注意
 
-`as_of` に指定した日の終わりまでに開示された情報を使う。決算は取引終了後に出ることも多く、その日の終値では売買できない。バックテストを作る際は、翌営業日の価格で売買したとみなす。
+`as_of` に指定した日の終値と、**その前日までに開示された**情報を使う（[04](04-data-model.md) の「開示の反映日」）。指標は終値が決まった後に得られるので、バックテストを作る際は、翌営業日の価格で売買したとみなす。
