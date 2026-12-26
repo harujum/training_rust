@@ -1,0 +1,152 @@
+# 05 指標とスクリーニング
+
+## 指標カタログ
+
+指標の定義は `catalog/metrics.toml` に集約する。実行ファイルに埋め込み、次のものをここから生成する。
+
+- `metrics_daily` の列
+- 条件の検証と、入力ミスへの候補提示
+- MCP の `describe_metrics` と `kabu metrics describe` の説明
+
+計算の実装は Rust に書く。カタログの ID と実装が1対1で対応することをテストで保証する。
+
+```toml
+version = "1"
+
+[[metric]]
+id = "per_forward_x"
+name = "予想PER"
+aliases = ["PER", "株価収益率", "forward PE"]
+category = "valuation"
+unit = "x"
+description = "時価総額が、会社予想の当期純利益の何倍かを示す。"
+formula = "market_cap_jpy / 予想当期純利益"
+interpretation = "低いほど利益に対して割安。業種差が大きいので、同業種内の順位も見る。"
+caveats = ["一時的な利益で低く見えることがある", "予想を出さない会社は計算できない"]
+requires = ["daily_bars", "disclosures"]
+null_when = ["negative_base", "no_forecast", "split_ambiguous"]
+```
+
+**単位は ID の末尾に入れる。** AI が 0.15 と 15% を取り違えるのを防ぐためである。
+
+| 末尾 | 意味 | 例 |
+|---|---|---|
+| `_pct` | パーセント。12.5 は 12.5% | `roe_pct` |
+| `_x` | 倍 | `per_forward_x` |
+| `_jpy` | 円 | `market_cap_jpy` |
+| `_score` | 0〜100の指数 | `rsi_14_score` |
+
+## 初期版の指標
+
+「n日」はすべて営業日。株価は調整済みの値を使う。
+
+### 株価と流動性
+
+| ID | 定義 |
+|---|---|
+| `close_jpy` | 終値（未調整） |
+| `return_1m_pct` `return_3m_pct` `return_6m_pct` `return_12m_pct` | 21、63、126、252日前からの騰落率 |
+| `momentum_12_1_pct` | 252日前から21日前までの騰落率 |
+| `sma25_gap_pct` `sma75_gap_pct` `sma200_gap_pct` | 移動平均からの乖離率 |
+| `high_52w_gap_pct` | 過去252日の高値からの下落率（0以下） |
+| `volatility_60d_pct` | 日次対数収益率60日分の標準偏差 × √252 |
+| `rsi_14_score` | RSI 14日（Wilder 方式、最初の14日は単純平均） |
+| `turnover_20d_jpy` | 売買代金の20日平均 |
+| `volume_ratio_x` | 5日平均出来高 ÷ 60日平均出来高 |
+| `excess_return_6m_pct` | `return_6m_pct` − TOPIX の同期間の騰落率（Light 以上） |
+
+### 割安さ
+
+| ID | 定義 |
+|---|---|
+| `market_cap_jpy` | 終値 × 自己株式を除く株式数 |
+| `per_actual_x` | 時価総額 ÷ 純利益（TTM） |
+| `per_forward_x` | 時価総額 ÷ 予想純利益 |
+| `pbr_x` | 時価総額 ÷ 自己資本 |
+| `dividend_yield_forward_pct` | 予想年間配当 ÷ 終値 |
+
+### 収益性と安全性
+
+| ID | 定義 |
+|---|---|
+| `roe_pct` | 純利益（TTM） ÷ 自己資本（直近と1年前の平均） |
+| `op_margin_pct` | 営業利益（TTM） ÷ 売上高（TTM） |
+| `equity_ratio_pct` | 自己資本 ÷ 総資産 |
+| `cfo_margin_pct` | 営業キャッシュフロー ÷ 売上高（直近の本決算） |
+
+### 成長と業績予想
+
+| ID | 定義 |
+|---|---|
+| `sales_growth_pct` `op_growth_pct` `np_growth_pct` | 直近の累計と前年同期累計の比較 |
+| `op_forecast_growth_pct` | 予想営業利益 ÷ 直近の本決算の営業利益 − 1 |
+| `op_forecast_revision_pct` | 同じ期の最新予想 ÷ 最初の予想 − 1 |
+| `op_progress_pct` | 営業利益の累計 ÷ 通期予想 |
+
+株価指標は、API の `/equities/valuation` を使わず自前で計算する。利用できるプランが未確認で、株式数の基準も異なりうるためである。使えるプランなら検算に利用する。
+
+## 欠損の扱い
+
+計算できない値は `NULL` とし、理由を記録する。
+
+| 理由コード | 意味 |
+|---|---|
+| `insufficient_history` | 上場から日が浅いなど、期間内の値動きが8割に満たない |
+| `not_traded` | 直近5営業日に売買が無い |
+| `no_statement` `no_forecast` | 決算、予想が無い |
+| `negative_base` | 分母が0以下で、比率に意味が無い（赤字の PER など） |
+| `irregular_period` | 決算期変更のため期間が揃わない |
+| `split_ambiguous` | 分割の反映状況を判断できない |
+| `not_applicable` | 銀行の営業利益のように、項目自体が無い |
+| `dataset_unavailable` | プランの対象外 |
+
+## 条件の書式
+
+JSON と TOML は同じ構造にする。MCP では JSON、保存ファイルでは TOML を使う。
+
+```json
+{
+  "as_of": "latest",
+  "universe": { "markets": ["prime", "standard"], "exclude_sectors33": ["7050"] },
+  "where": {
+    "all": [
+      { "metric": "turnover_20d_jpy", "op": "gte", "value": 100000000 },
+      { "metric": "roe_pct", "op": "gte", "value": 10 },
+      { "any": [
+        { "metric": "per_forward_x", "op": "between", "value": [3, 15] },
+        { "metric": "per_forward_x", "op": "lte", "value": 20, "as": "percentile", "within": "sector33" }
+      ] }
+    ]
+  },
+  "sort": [{ "metric": "op_growth_pct", "order": "desc" }],
+  "columns": ["market_cap_jpy"],
+  "limit": 50
+}
+```
+
+| 項目 | 決まり |
+|---|---|
+| `as_of` | `latest` または日付。休場日なら直前の営業日を使い、そのことを応答に記す |
+| `universe` | 省略時はプライム、スタンダード、グロースの普通株 |
+| `where` | `all`（すべて満たす）と `any`（いずれか満たす）。深さ4、条件30個まで |
+| `op` | `lt` `lte` `gt` `gte` `between`（両端を含む） |
+| `as: "percentile"` | 値ではなく順位で比べる。0〜100で、値が大きいほど大きい。`within` は `universe`（既定）か `sector33` |
+| `sort` | 欠損は常に最後。同順位は銘柄コード順 |
+| `limit` | 既定50、最大200 |
+
+評価の決まり:
+
+- 欠損に対する条件は、常に「満たさない」とする。欠損が理由で落ちた件数は条件ごとに数えて返す。
+- 順位は母集団のうち値がある銘柄だけで計算する。10銘柄未満の業種では計算せず、欠損とする。
+- 未知の項目や指標はエラーにする。黙って無視しない。
+
+## 結果に含めるもの
+
+- 条件に使った指標の値（`columns` に書かなくても必ず含める）
+- 件数の推移。例: 母集団 3,800 → 売買代金 1,500 → ROE 600 → PER 180
+- 欠損で除かれた件数
+- `run_id`。正規化した条件、基準日、データ版、カタログ版から計算するハッシュ値で、同じ入力なら同じになる
+
+## 過去時点で使うときの注意
+
+`as_of` に指定した日の終わりまでに開示された情報を使う。決算は取引終了後に出ることも多く、その日の終値では売買できない。バックテストを作る際は、翌営業日の価格で売買したとみなす。

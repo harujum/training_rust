@@ -1,0 +1,14 @@
+/target/
+
+# 市場データは再配布禁止。公開リポジトリに入れない (docs/design/03-data-sources.md)
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.csv
+*.csv.gz
+
+# 秘密情報
+.env
+.env.*
+/config.toml
