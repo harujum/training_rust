@@ -7,6 +7,7 @@
 - `metrics_daily` の列
 - 条件の検証と、入力ミスへの候補提示
 - MCP の `describe_metrics` と `kabu metrics describe` の説明
+- Web 画面の条件入力欄と表の見出し（フェーズ4）
 
 計算の実装は Rust に書く。カタログの ID と実装が1対1で対応することをテストで保証する。
 
@@ -19,6 +20,7 @@ name = "予想PER"
 aliases = ["PER", "株価収益率", "forward PE"]
 category = "valuation"
 unit = "x"
+decimals = 1          # 表示時の小数の桁数
 description = "時価総額が、会社予想の当期純利益の何倍かを示す。"
 formula = "market_cap_jpy / 予想当期純利益"
 interpretation = "低いほど利益に対して割安。業種差が大きいので、同業種内の順位も見る。"
