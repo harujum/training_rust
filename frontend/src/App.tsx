@@ -5,8 +5,7 @@ type HealthState = 'checking' | 'connected' | 'disconnected'
 export default function App() {
   const [health, setHealth] = useState<HealthState>('checking')
 
-  const checkHealth = useCallback(async (signal?: AbortSignal) => {
-    setHealth('checking')
+  const checkHealth = useCallback(async (signal?: AbortSignal): Promise<HealthState> => {
     try {
       const response = await fetch('/api/health', { signal })
       if (!response.ok) throw new Error('health request failed')
@@ -14,16 +13,16 @@ export default function App() {
       if (typeof result !== 'object' || result === null || !('status' in result) || result.status !== 'ok') {
         throw new Error('invalid health response')
       }
-      setHealth('connected')
+      return 'connected'
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return
-      setHealth('disconnected')
+      if (error instanceof DOMException && error.name === 'AbortError') return 'checking'
+      return 'disconnected'
     }
   }, [])
 
   useEffect(() => {
     const controller = new AbortController()
-    void checkHealth(controller.signal)
+    void checkHealth(controller.signal).then(setHealth)
     return () => controller.abort()
   }, [checkHealth])
 
@@ -42,7 +41,7 @@ export default function App() {
         <div className="status-panel">
           <h2>サーバーの状態</h2>
           <p className="status" aria-live="polite">{message}</p>
-          <button type="button" onClick={() => void checkHealth()}>再試行</button>
+          <button type="button" onClick={() => { setHealth('checking'); void checkHealth().then(setHealth) }}>再試行</button>
         </div>
         <p className="coming-soon">画像の変換機能は準備中です。</p>
       </section>

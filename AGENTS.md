@@ -5,7 +5,7 @@
 - 設計: [docs/design.md](docs/design.md)
 - 技術調査と実測結果: [docs/feasibility.md](docs/feasibility.md)
 
-**現状: M0実装済み。** Rustワークスペース、最小のaxumサーバー、React画面、CIを実装済み。画像変換、アップロード、ジョブAPIはM1以降。
+**現状: M1 codec 実装済み。** `crates/codec` に JPEG・PNG・WebP 出力、PNG/JPEG/WebP/TIFF/HEIC 入力と往復検証があります。アップロード、ジョブAPI、画面連携はM2、AVIF・JXLはM3。
 
 ## 守ること
 

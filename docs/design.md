@@ -61,6 +61,7 @@ HEICは、デコーダがRGBに変換した結果を「入力をデコードし�
 |---|---|
 | 10bit以上 → JPEG / WebP | 8bitに変換し、警告 `BIT_DEPTH_REDUCED` を返す |
 | 透明部分のある画像 → JPEG | 背景色の指定がなければエラー。画面では背景色（初期値は白）を選んでもらう |
+| 背景色と入力画像のICCが異なる色空間 | 背景色はsRGB値として合成する。背景色を入力ICCへ色変換しない |
 | アルファはあるが全画素が不透明 → JPEG | アルファを外して変換 |
 | JPEG → JPEG | エラー `JPEG_TO_JPEG_NOT_ALLOWED` |
 | 上記以外で、JPEG / HEICなど非可逆の入力 → 非可逆の出力 | 変換し、警告 `GENERATION_LOSS`（再圧縮による劣化）を返す |
@@ -68,9 +69,10 @@ HEICは、デコーダがRGBに変換した結果を「入力をデコードし�
 
 ### メタデータ
 
-- ICCは常に保持する。色の見え方が変わるため、削除の選択肢は設けない。
+- ICCは常に保持する。色の見え方が変わるため、削除の選択肢は設けない。XMP、解像度情報（PNGのpHYs、JPEGのDPI）、テキストチャンクなど、ICCとEXIF以外のメタデータは引き継がない。EXIF内サムネイルの向きは画素の回転に合わせて変更しない。
 - EXIFは既定で保持し、位置情報などを消したい場合のために削除を選べる。
 - HEICは、デコーダがファイル側の回転情報を適用済みの画素を返す。二重に回転しないよう、EXIFの回転情報は適用せず、タグだけ「回転なし」に直す。
+- PNGにcICP、sRGB、iCCPがなくgAMAまたはcHRMがある場合、色情報の一部が出力に引き継がれないため `COLOR_METADATA_DROPPED` を警告する（可逆モードも含む）。
 - それ以外の形式のEXIF回転情報は、画素を90度単位で並べ替えて反映し、タグを「回転なし」に直す。並べ替えなので劣化はない。検証時は回転後の画素を基準とする。JPEG→JXLの可逆再圧縮では元ファイルを変えないため、この処理をしない。JPEG→JXLでEXIF削除を選んだ場合の扱いは、M3で決める。
 
 ## 3. 構成
@@ -220,7 +222,7 @@ JPEGを入力する場合、`format`を省略すると`jpeg`になりエラー�
 | 受付時 | `JPEG_TO_JPEG_NOT_ALLOWED` | 422 |
 | 受付時 | `TOO_MANY_JOBS`（1端末あたりの上限） | 429 |
 | 受付時 | `QUEUE_FULL`、`STORAGE_FULL` | 503 |
-| 変換中 | `DIMENSIONS_TOO_LARGE`、`LOSSLESS_NOT_POSSIBLE`、`BACKGROUND_REQUIRED`、`DECODE_FAILED`、`VERIFICATION_FAILED` | ジョブの`failed`として返す |
+| 変換中 | `DIMENSIONS_TOO_LARGE`、`LOSSLESS_NOT_POSSIBLE`、`BACKGROUND_REQUIRED`、`DECODE_FAILED`、`ENCODE_FAILED`、`VERIFICATION_FAILED` | ジョブの`failed`として返す |
 
 ## 6. 画面
 
