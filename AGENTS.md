@@ -5,7 +5,7 @@
 - 設計: [docs/design.md](docs/design.md)
 - 技術調査と実測結果: [docs/feasibility.md](docs/feasibility.md)
 
-**現状: 設計段階で、コードはまだない。** 以下の構成とコマンドは予定であり、M0の実装時に実物と合わせて更新する。
+**現状: M0実装済み。** Rustワークスペース、最小のaxumサーバー、React画面、CIを実装済み。画像変換、アップロード、ジョブAPIはM1以降。
 
 ## 守ること
 
@@ -22,27 +22,30 @@
 7. **HEICを二重に回転させない。** デコーダが回転を適用済みなので、EXIFの回転情報は適用しない。
 8. **JPEG→JPEGの変換を許可しない。** 先頭バイトで判定し、APIで拒否する。画面側の制御だけに頼らない。
 
-## 構成（予定）
+## 構成
 
 | パス | 役割 |
 |---|---|
-| `crates/codec` | デコード、エンコード、検証。HTTPに依存させない |
-| `crates/server` | axum、ジョブ管理、設定 |
+| `crates/codec` | 出力形式と可逆/非可逆対応。HTTPに依存させない |
+| `crates/server` | axum、health API、静的ファイル配信、設定 |
 | `frontend` | React + Vite |
 
-## コマンド（予定）
+## コマンド
 
 ```sh
 cargo run -p server                                        # サーバー起動 (ポート3000)
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo build --workspace --release --locked
 
 cd frontend
 npm ci
 npm run dev                                                # 開発サーバー
 npm run lint && npm run typecheck && npm test && npm run build
 ```
+
+ロックファイルはリポジトリに含める。開発サーバーではRustサーバーを先に起動し、Viteの`/api`プロキシを利用する。本番用では`npm run build`を先に実行してからサーバーをビルドする。
 
 変更後は、関係する側のフォーマット、lint、テストをすべて通す。
 
