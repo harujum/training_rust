@@ -4,11 +4,13 @@ members = ["crates/codec", "crates/server"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 
 [workspace.dependencies]
-axum = { version = "0.8", features = ["json"] }
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+axum = { version = "0.8", features = ["json", "multipart"] }
+tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7", features = ["io"] }
+uuid = { version = "1", features = ["v4"] }
 tower-http = { version = "0.7", features = ["set-header"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
@@ -24,6 +26,7 @@ heic-decoder = "0.1"
 img-parts = "0.4"
 tiff = { version = "0.11", default-features = false }
 proptest = "1"
+tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
 [workspace.lints.rust]

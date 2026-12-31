@@ -1,50 +1,95 @@
-import { useCallback, useEffect, useState } from 'react'
-
-type HealthState = 'checking' | 'connected' | 'disconnected'
+import { useCallback, useRef, useState } from 'react'
+import { FilePicker } from './components/FilePicker'
+import { ItemRow } from './components/ItemRow'
+import { SettingsPanel } from './components/SettingsPanel'
+import { blockReason } from './jobQueue'
+import { JPEG_TO_LOSSLESS_NOTICE } from './messages'
+import { DEFAULT_SETTINGS, type ServerInfo } from './types'
+import { useJobQueue } from './useJobQueue'
+import { useServerInfo } from './useServerInfo'
 
 export default function App() {
-  const [health, setHealth] = useState<HealthState>('checking')
+  const [queue, { items, offline, announcement }] = useJobQueue()
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS)
+  const listHeading = useRef<HTMLHeadingElement>(null)
+  const applyLimits = useCallback((info: ServerInfo) => queue.setLimits(info.limits), [queue])
+  const { info, failed, retry } = useServerInfo(applyLimits)
+  const limits = info?.limits ?? null
 
-  const checkHealth = useCallback(async (signal?: AbortSignal): Promise<HealthState> => {
-    try {
-      const response = await fetch('/api/health', { signal })
-      if (!response.ok) throw new Error('health request failed')
-      const result: unknown = await response.json()
-      if (typeof result !== 'object' || result === null || !('status' in result) || result.status !== 'ok') {
-        throw new Error('invalid health response')
-      }
-      return 'connected'
-    } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') return 'checking'
-      return 'disconnected'
-    }
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-    void checkHealth(controller.signal).then(setHealth)
-    return () => controller.abort()
-  }, [checkHealth])
-
-  const message = {
-    checking: '確認中',
-    connected: '接続できています',
-    disconnected: '接続できません',
-  }[health]
+  const ready = items.filter((item) => item.status === 'ready')
+  const sendable = ready.filter((item) => blockReason(item, settings.format, limits) === null)
+  const willGrow = settings.mode === 'lossless' && sendable.some((item) => item.isJpeg)
 
   return (
     <main className="page">
-      <section className="card" aria-labelledby="page-title">
-        <p className="eyebrow">LAN 内画像変換</p>
-        <h1 id="page-title">画像変換</h1>
-        <p className="description">画像を、画質の劣化を抑えて別の形式に変換するアプリです。</p>
-        <div className="status-panel">
-          <h2>サーバーの状態</h2>
-          <p className="status" aria-live="polite">{message}</p>
-          <button type="button" onClick={() => { setHealth('checking'); void checkHealth().then(setHealth) }}>再試行</button>
+      <header>
+        <h1>画像変換</h1>
+        <p className="muted">画質の劣化を抑えて、画像を別の形式に変換します。</p>
+      </header>
+
+      {(failed || offline) && (
+        <div className="notice notice-error" role="alert">
+          <p>
+            サーバーに接続できません。
+            {failed ? 'サーバーが起動しているか確認してください。' : '自動で接続し直しています。'}
+          </p>
+          {failed && (
+            <button type="button" onClick={retry}>
+              再試行
+            </button>
+          )}
         </div>
-        <p className="coming-soon">画像の変換機能は準備中です。</p>
+      )}
+
+      <section className="card" aria-label="画像の追加と設定">
+        <FilePicker
+          maxBytes={limits?.max_upload_bytes ?? null}
+          onAdd={(files) => void queue.add(files)}
+        />
+        <SettingsPanel formats={info?.formats ?? []} settings={settings} onChange={setSettings} />
+        {willGrow && <p className="notice">{JPEG_TO_LOSSLESS_NOTICE}</p>}
+        <button
+          type="button"
+          className="button-primary button-large"
+          disabled={info === null || sendable.length === 0}
+          onClick={() => {
+            queue.convertReady(settings)
+            // ボタンが無効になってもキーボードの位置を失わないようにする。
+            listHeading.current?.focus()
+          }}
+        >
+          {sendable.length > 0 ? `${sendable.length}件を変換する` : '変換する'}
+        </button>
       </section>
+
+      <section aria-labelledby="list-title">
+        <h2 id="list-title" ref={listHeading} tabIndex={-1}>
+          ファイル一覧
+        </h2>
+        {items.length === 0 ? (
+          <p className="muted">追加した画像と変換結果がここに表示されます。</p>
+        ) : (
+          <ul className="items">
+            {items.map((item) => (
+              <ItemRow
+                key={item.id}
+                item={item}
+                settings={settings}
+                limits={limits}
+                onRemove={(id) => {
+                  void queue.remove(id)
+                  listHeading.current?.focus()
+                }}
+                onRetry={(id) => queue.retry(id, settings)}
+              />
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <p className="visually-hidden" role="status">
+        {announcement}
+      </p>
     </main>
   )
 }

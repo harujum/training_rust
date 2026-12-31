@@ -180,7 +180,7 @@ pub trait Encoder {
 | `POST` | `/api/jobs` | multipartで下表の項目を送る。`202`とジョブIDを返す |
 | `GET` | `/api/jobs/{id}` | 状態と結果の情報 |
 | `GET` | `/api/jobs/{id}/result` | 変換後のファイル |
-| `DELETE` | `/api/jobs/{id}` | 待機中なら取り消し、完了後ならファイルを削除 |
+| `DELETE` | `/api/jobs/{id}` | 待機中なら取り消し、完了後ならファイルを削除。変換中は中断できないため、ジョブをすぐに消し、結果は変換の終了時に破棄する（枠は終了まで占有する） |
 | `GET` | `/api/formats` | 利用できる出力形式と制約 |
 | `GET` | `/api/health` | 稼働確認 |
 
@@ -194,7 +194,7 @@ pub trait Encoder {
 | `background` | `#RRGGBB`。`jpeg`のみ | なし |
 | `strip_exif` | `true` / `false` | `false` |
 
-`jpeg`と`lossless`、`png`と`lossy`のように成り立たない組み合わせは`INVALID_OPTIONS`とする。
+`jpeg`と`lossless`、`png`と`lossy`のように成り立たない組み合わせは`INVALID_OPTIONS`とする。未知の項目、重複した項目、`lossless`での`quality`、`jpeg`以外での`background`も同じ扱いにする。項目の順序は問わない。
 
 JPEGを入力する場合、`format`を省略すると`jpeg`になりエラーとなるため、別の形式を明示する。入力がJPEGかどうかは拡張子ではなく先頭バイトで判定し、ジョブを作る前に拒否する。
 
@@ -203,13 +203,15 @@ JPEGを入力する場合、`format`を省略すると`jpeg`になりエラー�
   "id": "0b9c…",
   "status": "succeeded",
   "input":  { "format": "png", "width": 1024, "height": 768, "bit_depth": 8, "bytes": 1209898 },
-  "output": { "format": "webp", "mode": "lossless", "bytes": 486788 },
+  "output": { "format": "webp", "mode": "lossless", "quality": null, "bytes": 486788, "filename": "photo.webp" },
   "verification": "pixel_exact",
-  "warnings": []
+  "warnings": [],
+  "error": null
 }
 ```
 
 - `status`: `queued` / `running` / `succeeded` / `failed`
+- `input`の寸法とビット深度、`output`、`verification`は、成功するまで`null`。`error`は失敗時だけ`{ "code", "message" }`になる
 - `verification`: `pixel_exact` / `jpeg_reconstructible` / `decodable`（非可逆。画素の一致は保証しない）
 
 エラーは`{ "error": { "code": "...", "message": "..." } }`に統一する。
@@ -217,12 +219,16 @@ JPEGを入力する場合、`format`を省略すると`jpeg`になりエラー�
 | 発生時点 | コード | HTTP |
 |---|---|---|
 | 受付時 | `INVALID_OPTIONS` | 400 |
+| 受付時 | `UPLOAD_TIMEOUT`（30秒間データが届かない） | 408 |
 | 受付時 | `FILE_TOO_LARGE` | 413 |
 | 受付時 | `UNSUPPORTED_INPUT` | 415 |
 | 受付時 | `JPEG_TO_JPEG_NOT_ALLOWED` | 422 |
 | 受付時 | `TOO_MANY_JOBS`（1端末あたりの上限） | 429 |
-| 受付時 | `QUEUE_FULL`、`STORAGE_FULL` | 503 |
-| 変換中 | `DIMENSIONS_TOO_LARGE`、`LOSSLESS_NOT_POSSIBLE`、`BACKGROUND_REQUIRED`、`DECODE_FAILED`、`ENCODE_FAILED`、`VERIFICATION_FAILED` | ジョブの`failed`として返す |
+| 受付時 | `QUEUE_FULL`、`STORAGE_FULL`、`SHUTTING_DOWN` | 503 |
+| 取得・削除時 | `JOB_NOT_FOUND`（期限切れを含む） | 404 |
+| 結果の取得時 | `RESULT_NOT_READY` | 409 |
+| すべて | `INTERNAL_ERROR` | 500 |
+| 変換中 | `DIMENSIONS_TOO_LARGE`、`LOSSLESS_NOT_POSSIBLE`、`BACKGROUND_REQUIRED`、`DECODE_FAILED`、`ENCODE_FAILED`、`VERIFICATION_FAILED`、`STORAGE_FULL` | ジョブの`failed`として返す |
 
 ## 6. 画面
 
@@ -239,6 +245,7 @@ JPEGを入力する場合、`format`を省略すると`jpeg`になりエラー�
 - LAN内ではHTTPで開くため、HTTPSか`localhost`でしか使えないブラウザ機能（クリップボードAPI、`crypto.randomUUID`など）に依存しない。
 - 出力がブラウザで表示できない形式でも、ダウンロードはできるようにする。
 - 状態は1秒間隔で取得する。
+- 送信は同時に2件まで。1端末の上限を超える分は「順番待ち」とし、枠が空いたら自動で送る。`TOO_MANY_JOBS`と`QUEUE_FULL`は失敗にせず、間隔を空けて送り直す。
 - キーボードだけで操作でき、状態を色だけに頼らず文字でも示す。
 
 ## 7. 制限と安全性
@@ -262,7 +269,11 @@ JPEGを入力する場合、`format`を省略すると`jpeg`になりエラー�
 - 外部サイトから操作されないよう、`Host`が許可済みで、`Origin`が自分自身であることを確認する。CORSは許可しない。
 - ジョブIDは推測できない乱数（UUID v4）とし、ジョブの一覧APIは設けない。他の利用者の画像を見つけられないようにするためである。
 - 結果は`X-Content-Type-Options: nosniff`付きの添付ファイルとして返す。
-- 終了時と起動時に、アプリ専用の一時ディレクトリ内の残存ファイルを削除する。
+- 終了時と起動時に、アプリ専用の一時ディレクトリ内の残存ファイルを削除する。対象は、`TEMP_DIR`の下の`image-converter`にある、アプリが命名した通常ファイルだけとする。
+- 専用ディレクトリはファイルロックで占有し、同じ場所を使う2つ目のサーバーは起動しない。
+- 枠は本文を読む前に確保する。待機数にはアップロード中を含め、1端末の数にはアップロード中・待機中・変換中を含める。端末は接続元IPアドレスで識別し、`X-Forwarded-For`は使わない。
+- 受付を断るときも、送信中の本文は最大30秒まで読み捨ててから応答する。途中で接続を切ると、ブラウザに理由が届かないためである。
+- 終了の信号を受けたら新しい受付を止め、残った接続は約8秒で打ち切る。変換中のジョブは待たない。
 - ログに画像の内容、EXIF、元のファイル名を出さない。
 
 **LAN利用の前提**

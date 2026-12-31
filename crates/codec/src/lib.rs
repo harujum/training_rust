@@ -5,7 +5,7 @@ mod encode;
 mod types;
 mod verify;
 
-pub use decode::decode;
+pub use decode::{decode, identify};
 pub use types::{
     ConvertError, DecodeError, Effort, EncodeError, EncodeOptions, InputFormat, Limits, Mode,
     Output, OutputFormat, Quality, SourceImage, Verification, Warning,
@@ -42,8 +42,10 @@ pub fn convert(
     Ok(Output {
         bytes: encoded,
         format: options.format,
+        input_format: source.format(),
         width: source.width(),
         height: source.height(),
+        input_bit_depth: source.bit_depth(),
         verification,
         warnings,
     })

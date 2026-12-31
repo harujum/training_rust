@@ -143,8 +143,10 @@ impl SourceImage {
 pub struct Output {
     pub bytes: Vec<u8>,
     pub format: OutputFormat,
+    pub input_format: InputFormat,
     pub width: u32,
     pub height: u32,
+    pub input_bit_depth: u8,
     pub verification: Verification,
     pub warnings: Vec<Warning>,
 }

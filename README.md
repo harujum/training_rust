@@ -4,7 +4,14 @@ LAN内で使う、画像をできるだけ劣化させずに別形式へ変換�
 
 ## 現在の状態
 
-**M1 codec を実装済み**です。Rust の codec に JPEG・PNG・WebP 出力、PNG/JPEG/WebP/TIFF/HEIC 入力と往復検証を実装しています。画面からのアップロードとジョブAPIはM2で実装するため、現在はまだ画面から変換できません。AVIF と JXL は M3 対象です。
+**ブラウザから画像を変換できます**（M2まで実装済み）。
+
+- 入力: PNG、JPEG、WebP、TIFF、HEIC
+- 出力: JPEG（非可逆）、PNG（可逆）、WebP（可逆・非可逆）
+- AVIFの入出力とJXLの出力は、次の段階（M3）で対応します。
+- 必ず劣化するため、JPEGからJPEGへは変換できません。
+
+変換結果はサーバーに一時保存し、完了から30分後、またはサーバーの終了時に削除します。
 
 ## 準備
 
@@ -53,6 +60,17 @@ cargo build -p server --release
 |---|---|---|
 | `BIND_ADDR` | `0.0.0.0:3000` | 待ち受けアドレス |
 | `ALLOWED_HOSTS` | `localhost,127.0.0.1` | カンマ区切りの許可ホスト名。localhostと127.0.0.1は常に許可 |
+| `MAX_UPLOAD_BYTES` | `104857600`（100 MiB） | 1ファイルの上限 |
+| `MAX_PIXELS` | `50000000` | 1画像の画素数の上限 |
+| `MAX_DECODE_BYTES` | `536870912`（512 MiB） | デコード時のメモリの上限 |
+| `MAX_CONCURRENT_JOBS` | `2` | 同時に変換する数 |
+| `MAX_QUEUED_JOBS` | `20` | アップロード中と待機中の合計の上限 |
+| `MAX_JOBS_PER_CLIENT` | `10` | 1端末（IPアドレス）が同時に持てる未完了のジョブ数 |
+| `MAX_STORAGE_BYTES` | `5368709120`（5 GiB） | 一時ファイルの合計の上限 |
+| `RESULT_TTL_SECONDS` | `1800`（30分） | 結果の保持時間 |
+| `TEMP_DIR` | OSの一時ディレクトリ | 一時ファイルの置き場所。この下に`image-converter`を作る |
+
+数値が正しくないときや、同じ`TEMP_DIR`を別のサーバーが使っているときは、理由を表示して起動を中止します。
 
 LAN内の別端末からアクセスするときは、ブラウザが使うサーバーのIPアドレスまたは名前を追加します。たとえば`ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.20,imageserver.local`です。ファイアウォールも信頼できるLANからの接続に制限してください。
 
@@ -77,4 +95,12 @@ npm test
 npm run build
 ```
 
-CIはUbuntuとmacOSで上記のチェックを行い、起動したサーバーの`/api/health`と`/`も確認します。
+ブラウザテスト（`npm run build`の後に実行。サーバーは自動で起動します）:
+
+```sh
+cd frontend
+npx playwright install chromium   # 初回だけ
+npm run e2e
+```
+
+CIはUbuntuとmacOSで上記のチェックを行い、起動したサーバーの`/api/health`と`/`の確認、ブラウザテストも行います。

@@ -8,7 +8,7 @@ mod webp;
 
 use crate::types::{DecodeError, InputFormat, Limits, SourceImage};
 
-fn identify(bytes: &[u8]) -> Option<InputFormat> {
+pub fn identify(bytes: &[u8]) -> Option<InputFormat> {
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         Some(InputFormat::Png)
     } else if bytes.starts_with(&[0xff, 0xd8, 0xff]) {
@@ -47,11 +47,10 @@ pub(super) fn check_size(
         .checked_mul(height)
         .filter(|&p| p > 0 && p <= limits.max_pixels)
         .ok_or(DecodeError::DimensionsTooLarge)?;
-    let alloc = pixels
+    pixels
         .checked_mul(bytes_per_pixel)
         .filter(|&n| n <= limits.max_alloc)
         .ok_or(DecodeError::DimensionsTooLarge)?;
-    let _ = alloc;
     Ok(())
 }
 

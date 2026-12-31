@@ -80,3 +80,10 @@ jobs:
             exit 1
           fi
           curl --fail --silent http://127.0.0.1:3000/ | grep -q '<div id="root">'
+
+      - name: Install Playwright Chromium
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Frontend E2E tests
+        working-directory: frontend
+        run: npm run e2e

@@ -5,7 +5,7 @@
 - 設計: [docs/design.md](docs/design.md)
 - 技術調査と実測結果: [docs/feasibility.md](docs/feasibility.md)
 
-**現状: M1 codec 実装済み。** `crates/codec` に JPEG・PNG・WebP 出力、PNG/JPEG/WebP/TIFF/HEIC 入力と往復検証があります。アップロード、ジョブAPI、画面連携はM2、AVIF・JXLはM3。
+**現状: M2（ジョブAPIと画面）まで実装済み。** 出力は JPEG・PNG・WebP、入力は PNG/JPEG/WebP/TIFF/HEIC。AVIF・JXLはM3。
 
 ## 守ること
 
@@ -27,8 +27,9 @@
 | パス | 役割 |
 |---|---|
 | `crates/codec` | 出力形式と可逆/非可逆対応。HTTPに依存させない |
-| `crates/server` | axum、health API、静的ファイル配信、設定 |
-| `frontend` | React + Vite |
+| `crates/server` | axum。`handlers`（API）、`jobs`（待ち行列と上限）、`storage`（一時ファイル）、`security`（Host/Origin）、`config`（環境変数） |
+| `frontend/src` | React + Vite。送信と状態取得は`jobQueue.ts`、文言は`messages.ts` |
+| `frontend/e2e` | Playwrightのブラウザテスト |
 
 ## コマンド
 
@@ -43,6 +44,8 @@ cd frontend
 npm ci
 npm run dev                                                # 開発サーバー
 npm run lint && npm run typecheck && npm test && npm run build
+npx playwright install chromium                            # 初回だけ
+npm run e2e                                                # npm run build の後に実行
 ```
 
 ロックファイルはリポジトリに含める。開発サーバーではRustサーバーを先に起動し、Viteの`/api`プロキシを利用する。本番用では`npm run build`を先に実行してからサーバーをビルドする。
@@ -51,6 +54,7 @@ npm run lint && npm run typecheck && npm test && npm run build
 
 ## 実装の決まり
 
+- 一時ファイルは`StoredFile`、受付枠は`Slot`で持ち、破棄されたときに自動で解放させる。手動で解放しない。
 - 変換はCPU負荷が高い。asyncタスク内で直接実行せず、`spawn_blocking`とセマフォを使う。
 - サーバーとライブラリのコードで`unwrap()` / `expect()`を使わない（テストは可）。
 - `unsafe`はFFIラッパーのモジュールに閉じ込め、`// SAFETY:`で根拠を書く。

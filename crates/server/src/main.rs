@@ -1,50 +1,73 @@
-use std::{env, net::SocketAddr, process::ExitCode};
+use std::{future::IntoFuture, net::SocketAddr, process::ExitCode, sync::Arc, time::Duration};
 
-use server::{app, parse_allowed_hosts, parse_bind_addr};
-use tokio::net::TcpListener;
-use tracing::info;
+use server::{Config, JobManager, app};
+use tokio::{net::TcpListener, runtime::Runtime, sync::oneshot};
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+/// How long open connections may continue after a shutdown signal.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
+
+fn main() -> ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    if let Err(error) = run().await {
+    let runtime = match Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("エラー: 実行環境を準備できませんでした: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let result = runtime.block_on(run());
+    // A conversion cannot be interrupted. Do not wait for it.
+    runtime.shutdown_background();
+    if let Err(error) = result {
         eprintln!("エラー: {error}");
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }
 
-fn environment(name: &str) -> Result<Option<String>, server::ConfigError> {
-    match env::var(name) {
-        Ok(value) => Ok(Some(value)),
-        Err(env::VarError::NotPresent) => Ok(None),
-        Err(env::VarError::NotUnicode(_)) => {
-            Err(server::ConfigError::NonUnicodeEnvironment(name.to_owned()))
-        }
-    }
-}
-
 async fn run() -> Result<(), String> {
-    let bind_value = environment("BIND_ADDR").map_err(|error| error.to_string())?;
-    let hosts_value = environment("ALLOWED_HOSTS").map_err(|error| error.to_string())?;
-    let bind_addr: SocketAddr =
-        parse_bind_addr(bind_value.as_deref()).map_err(|error| error.to_string())?;
-    let allowed_hosts =
-        parse_allowed_hosts(hosts_value.as_deref()).map_err(|error| error.to_string())?;
+    let config = Config::from_env().map_err(|error| error.to_string())?;
+    let bind_addr = config.bind_addr;
     let listener = TcpListener::bind(bind_addr)
         .await
         .map_err(|error| format!("{bind_addr} で待ち受けを開始できませんでした: {error}"))?;
+    let jobs =
+        JobManager::start(config, Arc::new(codec::convert)).map_err(|error| error.to_string())?;
     info!(address = %bind_addr, "サーバーを起動しました");
-    axum::serve(listener, app(allowed_hosts))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .map_err(|error| format!("サーバーの実行に失敗しました: {error}"))?;
-    Ok(())
+
+    let (stopping, stopped) = oneshot::channel();
+    let closing = Arc::clone(&jobs);
+    let signal = async move {
+        shutdown_signal().await;
+        info!("サーバーを終了します");
+        closing.close();
+        let _ = stopping.send(());
+    };
+    let service = app(Arc::clone(&jobs)).into_make_service_with_connect_info::<SocketAddr>();
+    let serve = axum::serve(listener, service).with_graceful_shutdown(signal);
+    let deadline = async {
+        if stopped.await.is_err() {
+            std::future::pending::<()>().await;
+        }
+        tokio::time::sleep(SHUTDOWN_GRACE).await;
+    };
+    let result = tokio::select! {
+        result = serve.into_future() => {
+            result.map_err(|error| format!("サーバーの実行に失敗しました: {error}"))
+        }
+        () = deadline => {
+            warn!("残っている接続を打ち切ります");
+            Ok(())
+        }
+    };
+    jobs.clear();
+    result
 }
 
 async fn shutdown_signal() {
