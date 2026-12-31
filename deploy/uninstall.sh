@@ -13,6 +13,8 @@ fi
 
 if [[ -e /etc/systemd/system/image-converter.service ]]; then
   systemctl disable --now --quiet image-converter
+  # 起動に失敗した状態のままだと、次のcleanが拒否される。
+  systemctl reset-failed image-converter 2>/dev/null || true
   # 一時ファイルの置き場所を削除する。
   systemctl clean --what=cache image-converter
   rm /etc/systemd/system/image-converter.service
