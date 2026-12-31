@@ -5,6 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[dependencies]
+thiserror.workspace = true
+image.workspace = true
+oxipng.workspace = true
+webp.workspace = true
+mozjpeg.workspace = true
+heic-decoder.workspace = true
+img-parts.workspace = true
+tiff.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true
 
