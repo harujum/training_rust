@@ -77,13 +77,15 @@ JXLの対応状況はcaniuseによる。Firefoxについては、Mozillaの告�
 | JPEG | `mozjpeg` 0.10 | サイズで優位。x86_64でSIMDを使うにはnasmが必要。`turbojpeg`とは同時にリンクしない |
 | HEIC入力 | `heic-decoder` 0.1 | 純Rust、MIT/Apache-2.0。2026年10月公開で実績が浅い。代替は`libheif-rs`（本体はLGPL） |
 | AVIF入力 | `libavif-sys` | 出力と同じライブラリを使う |
-| JXL | `jpegxl-src` + 自作FFI | GPLを避けるため（下記）。自作FFIでの動作は未検証で、M3で確認する |
+| JXL | `jpegxl-src` + 自作FFI | GPLを避けるため（下記）。M3で実装し、往復とJPEG復元を確認した |
 
 不採用: `ravif`（rav1eベースのAVIFエンコーダ）。非可逆圧縮向けで、APIに可逆モードが見当たらない。
 
 ### JXLのライセンス
 
 `jpegxl-rs`と`jpegxl-sys`は**GPL-3.0-or-later**で、リンクしたアプリを配布するとアプリ全体にGPLの条件が及ぶ。純Rustの`jxl-encoder`もAGPLまたは商用ライセンスである。一方、本体のlibjxlとビルド用の`jpegxl-src`はBSD-3-Clauseなので、必要な関数だけ自作FFIで呼べばGPLを避けられる。**この方針を採用する。** 上の実測は`jpegxl-rs`経由だが、内部で使うlibjxlは同じである。
+
+`jpegxl-src` 0.13.0は、`Cargo.toml`とLICENSEがBSD-3-Clauseである一方、`src/lib.rs`の冒頭にGPLの表記が残っている。著作権者が「古い定型文の残り」としてBSD-3-Clauseに訂正済みで（[jpegxl-rs PR #229](https://github.com/inflation/jpegxl-rs/pull/229)、2026-12-28）、次の公開版に入る見込み。このため使用してよいと判断した。訂正を含む版が出たら更新する。
 
 ## ビルド要件
 

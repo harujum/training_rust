@@ -1,3 +1,5 @@
+#[cfg(feature = "avif")]
+mod avif;
 mod exif;
 mod heic;
 mod jpeg;
@@ -5,6 +7,9 @@ mod png;
 mod raster;
 mod tiff;
 mod webp;
+
+#[cfg(feature = "avif")]
+pub(crate) use avif::into_image as avif_image;
 
 use crate::types::{DecodeError, InputFormat, Limits, SourceImage};
 
@@ -21,11 +26,18 @@ pub fn identify(bytes: &[u8]) -> Option<InputFormat> {
         || bytes.starts_with(b"MM\0+")
     {
         Some(InputFormat::Tiff)
-    } else if bytes.get(4..8) == Some(b"ftyp") && heic::is_heic_ftyp(bytes) {
+    } else if heic::is_heic_ftyp(bytes) {
         Some(InputFormat::Heic)
+    } else if cfg!(feature = "avif") && is_avif_ftyp(bytes) {
+        Some(InputFormat::Avif)
     } else {
         None
     }
+}
+
+fn is_avif_ftyp(bytes: &[u8]) -> bool {
+    heic::ftyp_brands(bytes)
+        .is_some_and(|brands| brands.contains(b"avif") || brands.contains(b"avis"))
 }
 
 pub fn decode(bytes: &[u8], limits: &Limits) -> Result<SourceImage, DecodeError> {
@@ -33,6 +45,8 @@ pub fn decode(bytes: &[u8], limits: &Limits) -> Result<SourceImage, DecodeError>
         .ok_or_else(|| DecodeError::UnsupportedInput("対応していない画像形式です".into()))?;
     match format {
         InputFormat::Heic => heic::decode(bytes, limits),
+        #[cfg(feature = "avif")]
+        InputFormat::Avif => avif::decode(bytes, limits),
         _ => raster::decode(bytes, format, limits),
     }
 }

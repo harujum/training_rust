@@ -2,7 +2,7 @@ import { useEffect, useState, type DragEvent } from 'react'
 import { formatBytes } from '../messages'
 
 const ACCEPT =
-  'image/png,image/jpeg,image/webp,image/tiff,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.tif,.tiff,.heic,.heif'
+  'image/png,image/jpeg,image/webp,image/avif,image/tiff,image/heic,image/heif,.png,.jpg,.jpeg,.webp,.avif,.tif,.tiff,.heic,.heif'
 
 interface Props {
   maxBytes: number | null
@@ -51,7 +51,7 @@ export function FilePicker({ maxBytes, onAdd }: Props) {
       />
       <span className="picker-title">画像を選択</span>
       <span id="picker-help" className="muted">
-        ここにドロップしても追加できます。PNG・JPEG・WebP・TIFF・HEIC
+        ここにドロップしても追加できます。PNG・JPEG・WebP・AVIF・TIFF・HEIC
         {maxBytes !== null && `、1ファイル${formatBytes(maxBytes)}まで`}
       </span>
     </label>

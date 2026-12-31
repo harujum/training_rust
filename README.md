@@ -4,11 +4,11 @@ LAN内で使う、画像をできるだけ劣化させずに別形式へ変換�
 
 ## 現在の状態
 
-**ブラウザから画像を変換できます**（M2まで実装済み）。
+**ブラウザから画像を変換できます**（M3まで実装済み）。
 
-- 入力: PNG、JPEG、WebP、TIFF、HEIC
-- 出力: JPEG（非可逆）、PNG（可逆）、WebP（可逆・非可逆）
-- AVIFの入出力とJXLの出力は、次の段階（M3）で対応します。
+- 入力: PNG、JPEG、WebP、AVIF、TIFF、HEIC
+- 出力: JPEG（非可逆）、PNG（可逆）、WebP・AVIF・JXL（可逆・非可逆）
+- JPEGをJXL（可逆）にすると、元のJPEGへ完全に戻せる形で小さくなります。
 - 必ず劣化するため、JPEGからJPEGへは変換できません。
 
 変換結果はサーバーに一時保存し、完了から30分後、またはサーバーの終了時に削除します。
@@ -54,6 +54,8 @@ cargo build -p server --release
 ./target/release/server
 ```
 
+AVIFとJXLのライブラリ（C/C++）もビルドするため、初回は数分かかります。不要なら`--no-default-features`を付けると外せ、CMakeもいりません。片方だけ使うときは`--features avif`か`--features jxl`を足します。
+
 ## 環境変数
 
 | 変数 | 既定値 | 説明 |
@@ -69,6 +71,8 @@ cargo build -p server --release
 | `MAX_STORAGE_BYTES` | `5368709120`（5 GiB） | 一時ファイルの合計の上限 |
 | `RESULT_TTL_SECONDS` | `1800`（30分） | 結果の保持時間 |
 | `TEMP_DIR` | OSの一時ディレクトリ | 一時ファイルの置き場所。この下に`image-converter`を作る |
+
+メモリは、48MP（4,800万画素）のAVIF出力で1枚あたり約2.6 GBを使います。メモリの少ない環境では`MAX_CONCURRENT_JOBS=1`にしてください。
 
 数値が正しくないときや、同じ`TEMP_DIR`を別のサーバーが使っているときは、理由を表示して起動を中止します。
 

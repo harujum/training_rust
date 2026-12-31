@@ -66,8 +66,16 @@ const ERROR_MESSAGES: Record<string, string> = {
   VERIFICATION_FAILED: '変換後の検証に失敗したため、ファイルを返せませんでした。',
 }
 
-export const JPEG_BLOCKED_MESSAGE =
-  'JPEGからJPEGには変換できません（再圧縮で必ず劣化するため）。別の出力形式を選ぶと変換できます。元より小さくしたい場合に向くJXLには、今後対応する予定です。'
+/** JXLを出力できないサーバーでは、JXLを勧めない。 */
+export function jpegBlockedMessage(jxlAvailable: boolean): string {
+  const message =
+    'JPEGからJPEGには変換できません（再圧縮で必ず劣化するため）。別の出力形式を選ぶと変換できます。'
+  return jxlAvailable
+    ? `${message}元より小さくしたい場合はJXL（可逆）が向いています。元のJPEGに完全に戻せます。`
+    : message
+}
+
+export const JXL_SUPPORT_NOTICE = 'JXLは、表示できるブラウザやアプリが限られます。'
 
 export const JPEG_TO_LOSSLESS_NOTICE =
   'JPEGのファイルがあります。可逆形式に変換すると、元のファイルよりサイズが増えやすくなります。'
@@ -112,8 +120,14 @@ export function describeSettings(settings: Settings): string {
   return parts.join('・')
 }
 
+/** 劣化がないことを確認できた検証結果かどうか。 */
+export function isLosslessVerification(verification: string | null): boolean {
+  return verification === 'pixel_exact' || verification === 'jpeg_reconstructible'
+}
+
 export function describeVerification(job: JobResponse): string {
   if (job.verification === 'pixel_exact') return '無劣化を確認済み'
+  if (job.verification === 'jpeg_reconstructible') return '元のJPEGに戻せることを確認済み'
   const quality = job.output?.quality
   return quality == null ? '非可逆' : `非可逆（画質${quality}）`
 }

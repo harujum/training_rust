@@ -1,4 +1,4 @@
-import { EFFORT_LABELS, formatLabel, MODE_LABELS } from '../messages'
+import { EFFORT_LABELS, formatLabel, JXL_SUPPORT_NOTICE, MODE_LABELS } from '../messages'
 import type { Effort, FormatInfo, Settings } from '../types'
 
 interface Props {
@@ -24,6 +24,7 @@ export function SettingsPanel({ formats, settings, onChange }: Props) {
         <select
           id="format"
           value={settings.format}
+          aria-describedby={settings.format === 'jxl' ? 'format-help' : undefined}
           onChange={(event) => changeFormat(event.target.value)}
         >
           {formats.length === 0 && <option value={settings.format}>{formatLabel(settings.format)}</option>}
@@ -33,6 +34,11 @@ export function SettingsPanel({ formats, settings, onChange }: Props) {
             </option>
           ))}
         </select>
+        {settings.format === 'jxl' && (
+          <span id="format-help" className="muted">
+            {JXL_SUPPORT_NOTICE}
+          </span>
+        )}
       </div>
 
       <div className="field" role="radiogroup" aria-labelledby="mode-label">

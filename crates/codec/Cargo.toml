@@ -5,7 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+default = ["avif", "jxl"]
+avif = ["dep:libavif-sys"]
+jxl = ["dep:jxl"]
+
 [dependencies]
+jxl = { path = "../jxl", optional = true }
+libavif-sys = { workspace = true, optional = true }
 thiserror.workspace = true
 image.workspace = true
 oxipng.workspace = true

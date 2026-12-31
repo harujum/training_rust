@@ -5,9 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 publish = false
 
+[features]
+default = ["avif", "jxl"]
+avif = ["codec/avif"]
+jxl = ["codec/jxl"]
+
 [dependencies]
 axum.workspace = true
-codec = { path = "../codec" }
+codec = { path = "../codec", default-features = false }
 tokio.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true

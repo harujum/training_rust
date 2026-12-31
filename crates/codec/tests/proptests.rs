@@ -46,7 +46,7 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(16))]
 
     #[test]
-    fn random_images_round_trip_png_and_webp(
+    fn random_images_round_trip(
         layout in 0u8..4,
         width in 1u32..9,
         height in 1u32..9,
@@ -68,11 +68,19 @@ proptest! {
         prop_assert_eq!(webp_out.verification, Verification::PixelExact);
         let dec_webp = image::load_from_memory_with_format(&webp_out.bytes, ImageFormat::WebP).unwrap();
         prop_assert_eq!(image.to_rgba8(), dec_webp.to_rgba8());
+
+        // The comparison is part of the conversion, so success means the pixels are equal.
+        for format in [OutputFormat::Avif, OutputFormat::Jxl] {
+            if format.is_available() {
+                let out = convert(&input, &lossless_opts(format), &Limits::default());
+                prop_assert_eq!(out.map(|out| out.verification).ok(), Some(Verification::PixelExact));
+            }
+        }
     }
 
     #[test]
     fn magic_prefixed_random_bytes_never_panic(
-        prefix_kind in 0u8..7,
+        prefix_kind in 0u8..8,
         tail in prop::collection::vec(any::<u8>(), 0..256),
     ) {
         let prefix: &[u8] = match prefix_kind {
@@ -82,6 +90,7 @@ proptest! {
             3 => b"II*\0",
             4 => b"MM\0*",
             5 => b"\0\0\0\x18ftypheic\0\0\0\0heic",
+            6 => b"\0\0\0\x14ftypavif\0\0\0\0avif",
             _ => &[],
         };
         let mut bytes = prefix.to_vec();

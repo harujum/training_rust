@@ -5,7 +5,7 @@
 - 設計: [docs/design.md](docs/design.md)
 - 技術調査と実測結果: [docs/feasibility.md](docs/feasibility.md)
 
-**現状: M2（ジョブAPIと画面）まで実装済み。** 出力は JPEG・PNG・WebP、入力は PNG/JPEG/WebP/TIFF/HEIC。AVIF・JXLはM3。
+**現状: M3（AVIFの入出力とJXL出力）まで実装済み。** 出力は JPEG・PNG・WebP・AVIF・JXL、入力は PNG/JPEG/WebP/AVIF/TIFF/HEIC。
 
 ## 守ること
 
@@ -15,11 +15,12 @@
    - WebP: `lossless=1` と `exact=1`
    - AVIF: YUV 4:4:4、identity行列、full range、quality 100（color/alpha）
    - PNG: `oxipng`の`optimize_alpha`は無効
-   - JXL: losslessと`uses_original_profile`。アルファ付きはチャンネル数を明示する
+   - JXL: losslessと`uses_original_profile`、`KEEP_INVISIBLE`。アルファ付きはチャンネル数を明示する
+   - JPEG→JXL（可逆）: 復元したファイルと元のJPEGの一致を確認する
 4. **入力を信用しない。** デコード前に寸法とメモリの上限を設定する。ユーザーのファイル名をパスに使わない。認証なしでLANに公開するため、`Host` / `Origin`の確認とジョブ数の上限を外さない。
 5. **GPL/AGPLの依存を追加しない。** JXLは`jpegxl-src`（BSD）と自作FFIで実装し、`jpegxl-rs`のコードも写さない。該当するため使えないクレートの例: `jpegxl-rs`、`jpegxl-sys`、`jxl-encoder`、`heic`、`zenjpeg`、`jpegli-rs`。
 6. **`mozjpeg`と`turbojpeg`を同時にリンクしない。** 関数名が衝突し、エラーなしで片方しか使われない。
-7. **HEICを二重に回転させない。** デコーダが回転を適用済みなので、EXIFの回転情報は適用しない。
+7. **HEICとAVIFを二重に回転させない。** 回転はファイル側の情報で1回だけ適用し、EXIFの回転情報は適用しない。
 8. **JPEG→JPEGの変換を許可しない。** 先頭バイトで判定し、APIで拒否する。画面側の制御だけに頼らない。
 
 ## 構成
@@ -27,6 +28,7 @@
 | パス | 役割 |
 |---|---|
 | `crates/codec` | 出力形式と可逆/非可逆対応。HTTPに依存させない |
+| `crates/codec/src/avif.rs`、`crates/jxl` | libavifとlibjxlの安全なラッパー。`unsafe`はここだけに置く。`crates/jxl/src/ffi.rs`は自作の宣言で、libjxlを更新したらヘッダーと照合する |
 | `crates/server` | axum。`handlers`（API）、`jobs`（待ち行列と上限）、`storage`（一時ファイル）、`security`（Host/Origin）、`config`（環境変数） |
 | `frontend/src` | React + Vite。送信と状態取得は`jobQueue.ts`、文言は`messages.ts` |
 | `frontend/e2e` | Playwrightのブラウザテスト |

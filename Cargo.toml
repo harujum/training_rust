@@ -1,10 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/codec", "crates/server"]
+members = ["crates/codec", "crates/jxl", "crates/server"]
 
 [workspace.package]
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.92"
 
 [workspace.dependencies]
 axum = { version = "0.8", features = ["json", "multipart"] }
@@ -25,6 +25,8 @@ mozjpeg = "0.10"
 heic-decoder = "0.1"
 img-parts = "0.4"
 tiff = { version = "0.11", default-features = false }
+libavif-sys = { version = "0.18", default-features = false, features = ["codec-aom"] }
+jpegxl-src = "0.13"
 proptest = "1"
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
@@ -36,3 +38,15 @@ unsafe_code = "deny"
 unwrap_used = "warn"
 expect_used = "warn"
 
+# The bundled C/C++ encoders are unusably slow without optimization, also in tests.
+[profile.dev.package.jxl]
+opt-level = 3
+debug = false
+
+[profile.dev.package.libaom-sys]
+opt-level = 3
+debug = false
+
+[profile.dev.package.libavif-sys]
+opt-level = 3
+debug = false

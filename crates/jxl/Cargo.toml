@@ -1,0 +1,22 @@
+[package]
+name = "jxl"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+links = "jxl"
+description = "libjxlの必要な関数だけを呼ぶ薄いラッパー"
+
+[build-dependencies]
+jpegxl-src.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+unwrap_used = "warn"
+expect_used = "warn"

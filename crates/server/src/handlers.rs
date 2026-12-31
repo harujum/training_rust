@@ -58,7 +58,7 @@ pub async fn health() -> Json<HealthResponse> {
 
 #[derive(Serialize)]
 pub struct FormatsResponse {
-    formats: [FormatInfo; 3],
+    formats: Vec<FormatInfo>,
     limits: LimitsInfo,
 }
 
@@ -78,29 +78,38 @@ struct LimitsInfo {
     result_ttl_seconds: u64,
 }
 
+/// In the order shown to the user.
+const FORMATS: [OutputFormat; 5] = [
+    OutputFormat::Jpeg,
+    OutputFormat::Png,
+    OutputFormat::Webp,
+    OutputFormat::Avif,
+    OutputFormat::Jxl,
+];
+
+fn format_info(format: OutputFormat) -> FormatInfo {
+    let (modes, default_mode): (&[_], _) =
+        match (format.supports_lossless(), format.supports_lossy()) {
+            (true, true) => (&["lossless", "lossy"], "lossless"),
+            (true, false) => (&["lossless"], "lossless"),
+            _ => (&["lossy"], "lossy"),
+        };
+    FormatInfo {
+        format: output_info(format).name,
+        modes,
+        default_mode,
+        max_dimension: format.max_dimension(),
+    }
+}
+
 pub async fn formats(State(state): State<AppState>) -> Json<FormatsResponse> {
     let config = state.jobs.config();
     Json(FormatsResponse {
-        formats: [
-            FormatInfo {
-                format: "jpeg",
-                modes: &["lossy"],
-                default_mode: "lossy",
-                max_dimension: Some(65_500),
-            },
-            FormatInfo {
-                format: "png",
-                modes: &["lossless"],
-                default_mode: "lossless",
-                max_dimension: None,
-            },
-            FormatInfo {
-                format: "webp",
-                modes: &["lossless", "lossy"],
-                default_mode: "lossless",
-                max_dimension: Some(16_383),
-            },
-        ],
+        formats: FORMATS
+            .into_iter()
+            .filter(|format| format.is_available())
+            .map(format_info)
+            .collect(),
         limits: LimitsInfo {
             max_upload_bytes: config.max_upload_bytes,
             max_pixels: config.max_pixels,
@@ -181,6 +190,7 @@ impl From<JobView> for JobResponse {
                 });
                 response.verification = Some(match success.verification {
                     Verification::PixelExact => "pixel_exact",
+                    Verification::JpegReconstructible => "jpeg_reconstructible",
                     Verification::Decodable => "decodable",
                 });
                 response.warnings = success.warnings.iter().map(warning_name).collect();
@@ -195,6 +205,7 @@ fn input_name(format: InputFormat) -> &'static str {
         InputFormat::Png => "png",
         InputFormat::Jpeg => "jpeg",
         InputFormat::Webp => "webp",
+        InputFormat::Avif => "avif",
         InputFormat::Tiff => "tiff",
         InputFormat::Heic => "heic",
     }
@@ -413,11 +424,13 @@ impl OptionFields {
             None | Some("jpeg") => OutputFormat::Jpeg,
             Some("png") => OutputFormat::Png,
             Some("webp") => OutputFormat::Webp,
-            Some("avif" | "jxl") => {
-                return Err(invalid("AVIFとJXLへの出力にはまだ対応していません"));
-            }
+            Some("avif") => OutputFormat::Avif,
+            Some("jxl") => OutputFormat::Jxl,
             Some(_) => return Err(invalid("format の値が正しくありません")),
         };
+        if !format.is_available() {
+            return Err(invalid("このサーバーはこの出力形式に対応していません"));
+        }
         let lossless = match self.mode.as_deref() {
             None => format != OutputFormat::Jpeg,
             Some("lossless") => true,

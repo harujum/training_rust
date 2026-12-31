@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { errorMessage, warningMessage } from './messages'
-import { FakeServer, jpegFile, pngFile } from './test-server'
+import { FakeServer, jpegFile, pngFile, SERVER_INFO } from './test-server'
 
 let server: FakeServer
 
@@ -95,7 +95,9 @@ it('sends only the settings that apply to a lossless format', async () => {
 it('explains JPEG to JPEG and converts the other files', async () => {
   const user = await open()
   await user.upload(picker(), [jpegFile('disguised.png'), pngFile('ok.png')])
-  expect(await screen.findByText(/JPEGからJPEGには変換できません/)).toHaveTextContent('JXL')
+  expect(await screen.findByText(/JPEGからJPEGには変換できません/)).toHaveTextContent(
+    'JXL（可逆）が向いています。元のJPEGに完全に戻せます。',
+  )
   await user.click(screen.getByRole('button', { name: '1件を変換する' }))
   await screen.findByText('変換待ち')
   expect((server.posts[0].get('file') as File).name).toBe('ok.png')
@@ -105,6 +107,66 @@ it('explains JPEG to JPEG and converts the other files', async () => {
   expect(screen.getByText(/サイズが増えやすく/)).toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '1件を変換する' }))
   await waitFor(() => expect(server.posts).toHaveLength(2))
+})
+
+it('accepts AVIF input', async () => {
+  await open()
+  expect(picker().getAttribute('accept')?.split(',')).toEqual(
+    expect.arrayContaining(['image/avif', '.avif']),
+  )
+  expect(picker()).toHaveAccessibleDescription(/AVIF/)
+})
+
+it('does not mention JXL when the server cannot produce it', async () => {
+  server.info = {
+    ...SERVER_INFO,
+    formats: SERVER_INFO.formats.filter(({ format }) => format !== 'jxl'),
+  }
+  const user = await open()
+  expect(screen.queryByRole('option', { name: 'JXL' })).toBeNull()
+  await user.upload(picker(), jpegFile())
+  expect(await screen.findByText(/JPEGからJPEGには変換できません/)).not.toHaveTextContent('JXL')
+})
+
+it('does not warn about size growth when JPEG goes to JXL', async () => {
+  const user = await open()
+  await user.upload(picker(), jpegFile())
+  await screen.findByText('photo.jpg')
+  await user.selectOptions(screen.getByLabelText('出力形式'), 'avif')
+  expect(screen.getByText(/サイズが増えやすく/)).toBeInTheDocument()
+  await user.selectOptions(screen.getByLabelText('出力形式'), 'jxl')
+  expect(screen.getByRole('radio', { name: /^可逆/ })).toBeChecked()
+  expect(screen.getByRole('button', { name: '1件を変換する' })).toBeEnabled()
+  expect(screen.queryByText(/サイズが増えやすく/)).toBeNull()
+  // EXIFを消すと元のJPEGには戻せないので、再圧縮されない。
+  await user.click(screen.getByRole('checkbox'))
+  expect(screen.getByText(/サイズが増えやすく/)).toBeInTheDocument()
+})
+
+it('shows that the original JPEG can be restored', async () => {
+  const user = await open()
+  await user.selectOptions(screen.getByLabelText('出力形式'), 'jxl')
+  await user.upload(picker(), jpegFile())
+  await user.click(await screen.findByRole('button', { name: '1件を変換する' }))
+  await screen.findByText('変換待ち')
+  server.finish({
+    verification: 'jpeg_reconstructible',
+    output: { format: 'jxl', mode: 'lossless', quality: null, bytes: 80, filename: 'photo.jxl' },
+  })
+  const verified = await screen.findByText('元のJPEGに戻せることを確認済み', undefined, LATER)
+  expect(verified).toHaveClass('item-verified')
+})
+
+it('notes the limited support for JXL next to the format', async () => {
+  const user = await open()
+  const format = screen.getByLabelText('出力形式')
+  const note = 'JXLは、表示できるブラウザやアプリが限られます。'
+  expect(screen.queryByText(note)).toBeNull()
+  await user.selectOptions(format, 'jxl')
+  expect(format).toHaveAccessibleDescription(note)
+  await user.selectOptions(format, 'avif')
+  expect(screen.queryByText(note)).toBeNull()
+  expect(format).not.toHaveAttribute('aria-describedby')
 })
 
 it('explains a failure and retries with the current settings', async () => {

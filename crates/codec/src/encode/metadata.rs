@@ -59,7 +59,8 @@ pub(crate) fn embed(
                 .map_err(|_| EncodeError::EncodeFailed)?;
         }
         OutputFormat::Avif | OutputFormat::Jxl => {
-            return Err(EncodeError::InvalidOptions("AVIF/JXL は M3 対象です"));
+            // These libraries write the metadata themselves.
+            return Err(EncodeError::EncodeFailed);
         }
     }
     Ok(out)

@@ -15,21 +15,21 @@ pub(crate) fn verify(
     bytes: &[u8],
     options: &EncodeOptions,
 ) -> Result<Verification, VerificationError> {
-    let format = match options.format {
-        OutputFormat::Jpeg => ImageFormat::Jpeg,
-        OutputFormat::Png => ImageFormat::Png,
-        OutputFormat::Webp => ImageFormat::WebP,
+    let Reread {
+        image: decoded,
+        icc: output_icc,
+        exif: output_exif,
+    } = match options.format {
+        OutputFormat::Jpeg => reread(bytes, ImageFormat::Jpeg)?,
+        OutputFormat::Png => reread(bytes, ImageFormat::Png)?,
+        OutputFormat::Webp => reread(bytes, ImageFormat::WebP)?,
+        #[cfg(feature = "avif")]
+        OutputFormat::Avif => reread_avif(bytes, options.mode)?,
+        #[cfg(feature = "jxl")]
+        OutputFormat::Jxl => reread_jxl(bytes, source.icc.is_some())?,
+        #[cfg(not(all(feature = "avif", feature = "jxl")))]
         _ => return Err(VerificationError),
     };
-    let mut decoder = ImageReader::with_format(Cursor::new(bytes), format)
-        .into_decoder()
-        .map_err(|_| VerificationError)?;
-    decoder
-        .set_limits(image::Limits::no_limits())
-        .map_err(|_| VerificationError)?;
-    let output_icc = decoder.icc_profile().map_err(|_| VerificationError)?;
-    let output_exif = decoder.exif_metadata().map_err(|_| VerificationError)?;
-    let decoded = DynamicImage::from_decoder(decoder).map_err(|_| VerificationError)?;
 
     if decoded.width() != source.width() || decoded.height() != source.height() {
         return Err(VerificationError);
@@ -53,7 +53,7 @@ pub(crate) fn verify(
     }
 
     if matches!(options.mode, Mode::Lossless) && options.format != OutputFormat::Jpeg {
-        if options.format == OutputFormat::Png && source.bit_depth() != image_depth(&decoded) {
+        if options.format == OutputFormat::Png && source.sample_bits() != image_depth(&decoded) {
             return Err(VerificationError);
         }
         if !pixels_equal(&source.image, &decoded) {
@@ -62,6 +62,76 @@ pub(crate) fn verify(
         return Ok(Verification::PixelExact);
     }
     Ok(Verification::Decodable)
+}
+
+/// An output file as a reader sees it.
+struct Reread {
+    image: DynamicImage,
+    icc: Option<Vec<u8>>,
+    exif: Option<Vec<u8>>,
+}
+
+fn reread(bytes: &[u8], format: ImageFormat) -> Result<Reread, VerificationError> {
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_decoder()
+        .map_err(|_| VerificationError)?;
+    decoder
+        .set_limits(image::Limits::no_limits())
+        .map_err(|_| VerificationError)?;
+    Ok(Reread {
+        icc: decoder.icc_profile().map_err(|_| VerificationError)?,
+        exif: decoder.exif_metadata().map_err(|_| VerificationError)?,
+        image: DynamicImage::from_decoder(decoder).map_err(|_| VerificationError)?,
+    })
+}
+
+#[cfg(feature = "avif")]
+fn reread_avif(bytes: &[u8], mode: Mode) -> Result<Reread, VerificationError> {
+    use crate::avif::{self, Transform};
+
+    let mut decoded =
+        avif::decode(bytes, avif::MAX_PIXELS, u64::MAX).map_err(|_| VerificationError)?;
+    let is_srgb = (decoded.primaries, decoded.transfer) == (1, 13);
+    if decoded.transform != Transform::default()
+        || is_srgb == decoded.icc.is_some()
+        || decoded.is_identity_444 != (mode == Mode::Lossless)
+    {
+        return Err(VerificationError);
+    }
+    Ok(Reread {
+        icc: decoded.icc.take(),
+        exif: decoded.exif.take(),
+        image: crate::decode::avif_image(decoded).ok_or(VerificationError)?,
+    })
+}
+
+#[cfg(feature = "jxl")]
+fn reread_jxl(bytes: &[u8], expect_icc: bool) -> Result<Reread, VerificationError> {
+    use image::ImageBuffer;
+    use jxl::SampleBuffer::{U8, U16};
+
+    let decoded = jxl::decode(bytes).map_err(|_| VerificationError)?;
+    // Without a profile in the file, libjxl makes one up, so `is_srgb` tells the cases apart.
+    if decoded.is_srgb == expect_icc {
+        return Err(VerificationError);
+    }
+    let (w, h) = (decoded.width, decoded.height);
+    let image = match (decoded.channels, decoded.samples) {
+        (1, U8(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLuma8),
+        (2, U8(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLumaA8),
+        (3, U8(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgb8),
+        (4, U8(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgba8),
+        (1, U16(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLuma16),
+        (2, U16(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageLumaA16),
+        (3, U16(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgb16),
+        (4, U16(data)) => ImageBuffer::from_raw(w, h, data).map(DynamicImage::ImageRgba16),
+        _ => None,
+    };
+    Ok(Reread {
+        image: image.ok_or(VerificationError)?,
+        icc: expect_icc.then_some(decoded.icc),
+        exif: decoded.exif,
+    })
 }
 
 fn image_depth(image: &DynamicImage) -> u8 {
@@ -207,6 +277,7 @@ mod tests {
             icc,
             exif,
             source_was_lossy: false,
+            narrow_depth: None,
             warnings: Vec::new(),
         }
     }

@@ -6,6 +6,7 @@ pub enum InputFormat {
     Png,
     Jpeg,
     Webp,
+    Avif,
     Tiff,
     Heic,
 }
@@ -18,6 +19,23 @@ pub enum OutputFormat {
     Jxl,
 }
 impl OutputFormat {
+    /// Whether this build can produce the format (see the Cargo features).
+    pub const fn is_available(self) -> bool {
+        match self {
+            Self::Avif => cfg!(feature = "avif"),
+            Self::Jxl => cfg!(feature = "jxl"),
+            Self::Jpeg | Self::Png | Self::Webp => true,
+        }
+    }
+    /// The longest side the format can store, if it is within reach.
+    pub const fn max_dimension(self) -> Option<u32> {
+        match self {
+            Self::Jpeg => Some(65_500),
+            Self::Webp => Some(16_383),
+            Self::Avif => Some(65_536),
+            Self::Png | Self::Jxl => None,
+        }
+    }
     pub const fn supports_lossless(self) -> bool {
         matches!(self, Self::Png | Self::Webp | Self::Avif | Self::Jxl)
     }
@@ -95,6 +113,8 @@ pub enum Warning {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Verification {
     PixelExact,
+    /// The JPEG given as input can be restored byte by byte.
+    JpegReconstructible,
     Decodable,
 }
 #[derive(Debug)]
@@ -104,6 +124,8 @@ pub struct SourceImage {
     pub(crate) icc: Option<Vec<u8>>,
     pub(crate) exif: Option<Vec<u8>>,
     pub(crate) source_was_lossy: bool,
+    /// 10 or 12 when the file has that depth. The pixels are then expanded to 16 bits.
+    pub(crate) narrow_depth: Option<u8>,
     pub(crate) warnings: Vec<Warning>,
 }
 impl SourceImage {
@@ -114,6 +136,10 @@ impl SourceImage {
         self.image.height()
     }
     pub fn bit_depth(&self) -> u8 {
+        self.narrow_depth.unwrap_or(self.sample_bits())
+    }
+    /// Bits per sample in memory: 8 or 16.
+    pub(crate) fn sample_bits(&self) -> u8 {
         if matches!(
             self.image,
             DynamicImage::ImageLuma16(_)

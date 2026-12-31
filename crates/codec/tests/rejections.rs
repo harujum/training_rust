@@ -183,12 +183,16 @@ fn rejects_unsupported_inputs_with_expected_codes() {
         Some("UNSUPPORTED_INPUT")
     );
 
-    // AVIF ftyp header
+    // AVIF ftyp header without any content
     let mut avif = vec![0, 0, 0, 20];
     avif.extend_from_slice(b"ftypavif\0\0\0\0avif");
     assert_eq!(
         decode(&avif, &Limits::default()).err().map(|e| e.code()),
-        Some("UNSUPPORTED_INPUT")
+        Some(if cfg!(feature = "avif") {
+            "DECODE_FAILED"
+        } else {
+            "UNSUPPORTED_INPUT"
+        })
     );
 
     // GIF header
@@ -326,6 +330,9 @@ fn rejects_invalid_options_jpeg_to_jpeg_and_missing_background() {
         (OutputFormat::Avif, Mode::Lossless),
         (OutputFormat::Jxl, Mode::Lossless),
     ] {
+        if fmt.is_available() && fmt != OutputFormat::Jpeg && fmt != OutputFormat::Png {
+            continue;
+        }
         assert_eq!(
             convert(&src, &options(fmt, mode), &Limits::default())
                 .err()

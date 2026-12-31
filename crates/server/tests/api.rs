@@ -351,12 +351,63 @@ async fn converts_heic_and_reports_generation_loss() {
 }
 
 #[tokio::test]
+async fn converts_to_avif_and_back() {
+    let server = Server::new();
+    let id = server
+        .submit(
+            Form::default()
+                .with("format", "avif")
+                .and_file("a.png", &png()),
+        )
+        .await;
+    let job = server.finish(&id).await;
+    assert_eq!(job["verification"], "pixel_exact", "{job}");
+    assert_eq!(job["output"]["filename"], "a.avif");
+    let reply = server
+        .call(Method::GET, &format!("/api/jobs/{id}/result"))
+        .await;
+    assert_eq!(reply.headers["content-type"], "image/avif");
+
+    let id = server
+        .submit(
+            Form::default()
+                .with("format", "png")
+                .and_file("a.avif", &reply.body),
+        )
+        .await;
+    let job = server.finish(&id).await;
+    assert_eq!(job["input"]["format"], "avif", "{job}");
+    assert_eq!(job["verification"], "pixel_exact");
+}
+
+#[tokio::test]
+async fn jpeg_to_jxl_is_reconstructible() {
+    let server = Server::new();
+    let id = server
+        .submit(
+            Form::default()
+                .with("format", "jxl")
+                .and_file("a.jpg", &jpeg()),
+        )
+        .await;
+    let job = server.finish(&id).await;
+    assert_eq!(job["verification"], "jpeg_reconstructible", "{job}");
+    assert_eq!(job["output"]["mode"], "lossless");
+    assert_eq!(job["output"]["filename"], "a.jxl");
+    assert_eq!(job["warnings"], serde_json::json!([]));
+    let reply = server
+        .call(Method::GET, &format!("/api/jobs/{id}/result"))
+        .await;
+    assert_eq!(reply.headers["content-type"], "image/jxl");
+}
+
+#[tokio::test]
 async fn rejects_invalid_options() {
     let server = Server::new();
     let cases: &[&[(&str, &str)]] = &[
         &[("format", "gif")],
-        &[("format", "avif")],
-        &[("format", "jxl")],
+        &[("format", "avif"), ("quality", "90")],
+        &[("format", "jxl"), ("background", "#ffffff")],
         &[("mode", "best")],
         &[("mode", "lossless")],
         &[("format", "png"), ("mode", "lossy")],
@@ -854,7 +905,7 @@ async fn other_sites_cannot_create_or_delete_jobs() {
 }
 
 #[tokio::test]
-async fn formats_lists_only_what_works_now() {
+async fn formats_lists_what_this_build_supports() {
     let server = Server::new();
     let reply = server.call(Method::GET, "/api/formats").await;
     assert_eq!(reply.status, StatusCode::OK);
@@ -864,7 +915,9 @@ async fn formats_lists_only_what_works_now() {
             "formats": [
                 {"format": "jpeg", "modes": ["lossy"], "default_mode": "lossy", "max_dimension": 65500},
                 {"format": "png", "modes": ["lossless"], "default_mode": "lossless", "max_dimension": null},
-                {"format": "webp", "modes": ["lossless", "lossy"], "default_mode": "lossless", "max_dimension": 16383}
+                {"format": "webp", "modes": ["lossless", "lossy"], "default_mode": "lossless", "max_dimension": 16383},
+                {"format": "avif", "modes": ["lossless", "lossy"], "default_mode": "lossless", "max_dimension": 65536},
+                {"format": "jxl", "modes": ["lossless", "lossy"], "default_mode": "lossless", "max_dimension": null}
             ],
             "limits": {"max_upload_bytes": 104_857_600, "max_pixels": 50_000_000, "max_jobs_per_client": 10, "result_ttl_seconds": 1800}
         })

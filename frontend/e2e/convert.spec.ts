@@ -112,6 +112,45 @@ test('confirms a lossless WebP', async ({ page }) => {
   expect(webp.bytes.subarray(8, 12).toString()).toBe('WEBP')
 })
 
+test('confirms a lossless AVIF and reads it back', async ({ page }) => {
+  await page.getByLabel('出力形式').selectOption('avif')
+  await add(page, image('a.png', png()))
+  await convert(page)
+  await expect(item(page, 'a.png')).toContainText('無劣化を確認済み')
+  const avif = await download(page, 'a.png')
+  expect(avif.name).toBe('a.avif')
+  expect(avif.bytes.subarray(4, 12).toString()).toBe('ftypavif')
+
+  await page.getByLabel('出力形式').selectOption('png')
+  await add(page, { name: 'round.avif', mimeType: 'image/avif', buffer: avif.bytes })
+  await convert(page)
+  await expect(item(page, 'round.avif')).toContainText('無劣化を確認済み')
+  const restored = await download(page, 'round.avif')
+  expect(restored.name).toBe('round.png')
+})
+
+test('recompresses a JPEG into a smaller, reconstructible JXL', async ({ page }) => {
+  await add(page, image('source.png', png(256, 192)))
+  await convert(page)
+  await expect(item(page, 'source.png')).toContainText('非可逆（画質95）')
+  const jpeg = await download(page, 'source.png')
+
+  await page.getByLabel('出力形式').selectOption('jxl')
+  await add(page, { name: 'again.jpg', mimeType: 'image/jpeg', buffer: jpeg.bytes })
+  await expect(page.getByText(/サイズが増えやすく/)).toHaveCount(0)
+  await convert(page)
+  await expect(item(page, 'again.jpg')).toContainText('元のJPEGに戻せることを確認済み')
+  const jxl = await download(page, 'again.jpg')
+  expect(jxl.bytes.length).toBeLessThan(jpeg.bytes.length)
+})
+
+test('confirms a lossless JXL', async ({ page }) => {
+  await page.getByLabel('出力形式').selectOption('jxl')
+  await add(page, image('a.png', png()))
+  await convert(page)
+  await expect(item(page, 'a.png')).toContainText('無劣化を確認済み')
+})
+
 test('handles several files, including transparent, HEIC and broken ones', async ({ page }) => {
   const heic = readFileSync(join(import.meta.dirname, '../../crates/codec/tests/fixtures/rgb8.heic'))
   await add(

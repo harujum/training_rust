@@ -18,7 +18,12 @@ export default function App() {
 
   const ready = items.filter((item) => item.status === 'ready')
   const sendable = ready.filter((item) => blockReason(item, settings.format, limits) === null)
-  const willGrow = settings.mode === 'lossless' && sendable.some((item) => item.isJpeg)
+  // JXLの可逆はJPEGをそのまま再圧縮するので、小さくなる。EXIFを消すときは再圧縮できない。
+  const willGrow =
+    settings.mode === 'lossless' &&
+    (settings.format !== 'jxl' || settings.stripExif) &&
+    sendable.some((item) => item.isJpeg)
+  const jxlAvailable = info?.formats.some(({ format }) => format === 'jxl') ?? false
 
   return (
     <main className="page">
@@ -76,6 +81,7 @@ export default function App() {
                 item={item}
                 settings={settings}
                 limits={limits}
+                jxlAvailable={jxlAvailable}
                 onRemove={(id) => {
                   void queue.remove(id)
                   listHeading.current?.focus()

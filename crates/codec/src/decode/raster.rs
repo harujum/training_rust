@@ -74,7 +74,7 @@ pub(crate) fn decode(
             let decoder = reader.into_decoder().map_err(map_image_error)?;
             finish_decode(decoder, format, limits, source_was_lossy, warnings)
         }
-        InputFormat::Heic => Err(DecodeError::DecodeFailed),
+        InputFormat::Avif | InputFormat::Heic => Err(DecodeError::DecodeFailed),
     }
 }
 
@@ -130,6 +130,7 @@ fn finish_decode<D: ImageDecoder>(
         icc,
         exif,
         source_was_lossy,
+        narrow_depth: None,
         warnings,
     })
 }

@@ -6,7 +6,8 @@ import {
   errorMessage,
   formatBytes,
   formatChange,
-  JPEG_BLOCKED_MESSAGE,
+  isLosslessVerification,
+  jpegBlockedMessage,
   STATUS_LABELS,
   warningMessage,
 } from '../messages'
@@ -16,14 +17,19 @@ interface Props {
   item: Item
   settings: Settings
   limits: ServerLimits | null
+  jxlAvailable: boolean
   onRemove: (id: string) => void
   onRetry: (id: string) => void
 }
 
-function blockMessage(reason: BlockReason, limits: ServerLimits | null): string {
+function blockMessage(
+  reason: BlockReason,
+  limits: ServerLimits | null,
+  jxlAvailable: boolean,
+): string {
   switch (reason) {
     case 'jpeg':
-      return JPEG_BLOCKED_MESSAGE
+      return jpegBlockedMessage(jxlAvailable)
     case 'empty':
       return '空のファイルは変換できません。'
     case 'too-large':
@@ -33,7 +39,7 @@ function blockMessage(reason: BlockReason, limits: ServerLimits | null): string 
 
 const IN_PROGRESS = ['waiting', 'uploading', 'queued', 'running']
 
-export function ItemRow({ item, settings, limits, onRemove, onRetry }: Props) {
+export function ItemRow({ item, settings, limits, jxlAvailable, onRemove, onRetry }: Props) {
   const { file, status, result } = item
   const done = status === 'succeeded' ? result : null
   const retryable = status === 'failed' || status === 'expired'
@@ -61,7 +67,7 @@ export function ItemRow({ item, settings, limits, onRemove, onRetry }: Props) {
       </p>
 
       {done && (
-        <p className={done.verification === 'pixel_exact' ? 'item-verified' : 'item-detail'}>
+        <p className={isLosslessVerification(done.verification) ? 'item-verified' : 'item-detail'}>
           {describeVerification(done)}
         </p>
       )}
@@ -78,7 +84,7 @@ export function ItemRow({ item, settings, limits, onRemove, onRetry }: Props) {
       {status === 'expired' && (
         <p className="item-error">保持期限が過ぎたため、結果は削除されました。</p>
       )}
-      {blocked && <p className="item-error">{blockMessage(blocked, limits)}</p>}
+      {blocked && <p className="item-error">{blockMessage(blocked, limits, jxlAvailable)}</p>}
 
       <div className="item-actions">
         {done && item.jobId && (

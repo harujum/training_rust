@@ -7,6 +7,8 @@ export const SERVER_INFO: ServerInfo = {
     { format: 'jpeg', modes: ['lossy'], default_mode: 'lossy', max_dimension: 65500 },
     { format: 'png', modes: ['lossless'], default_mode: 'lossless', max_dimension: null },
     { format: 'webp', modes: ['lossless', 'lossy'], default_mode: 'lossless', max_dimension: 16383 },
+    { format: 'avif', modes: ['lossless', 'lossy'], default_mode: 'lossless', max_dimension: 65536 },
+    { format: 'jxl', modes: ['lossless', 'lossy'], default_mode: 'lossless', max_dimension: null },
   ],
   limits: {
     max_upload_bytes: 1000,
@@ -39,6 +41,8 @@ export class FakeServer {
   readonly posts: FormData[] = []
   readonly deleted: string[] = []
   online = true
+  /** /api/formatsの応答。 */
+  info = SERVER_INFO
   uploading = 0
   maxUploading = 0
   maxActive = 0
@@ -70,7 +74,7 @@ export class FakeServer {
 
   private readonly fetch = async (path: string, init: RequestInit = {}): Promise<Response> => {
     if (!this.online) throw new TypeError('Failed to fetch')
-    if (path === '/api/formats') return Response.json(SERVER_INFO)
+    if (path === '/api/formats') return Response.json(this.info)
     if (path === '/api/jobs' && init.method === 'POST') return this.post(init)
     const id = path.split('/')[3]
     const job = this.jobs.get(id)

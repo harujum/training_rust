@@ -4,29 +4,29 @@ use super::exif::process_exif;
 use super::{check_alloc, check_size};
 use crate::types::{DecodeError, InputFormat, Limits, SourceImage, Warning};
 
+/// The major brand followed by the compatible ones. Never empty.
+pub(crate) fn ftyp_brands(bytes: &[u8]) -> Option<Vec<[u8; 4]>> {
+    if bytes.get(4..8) != Some(b"ftyp") {
+        return None;
+    }
+    let size = u32::from_be_bytes(*bytes.first_chunk()?) as usize;
+    let data = bytes.get(8..size)?;
+    let mut brands = vec![*data.first_chunk()?];
+    brands.extend_from_slice(data.get(8..).unwrap_or_default().as_chunks().0);
+    Some(brands)
+}
+
 pub(crate) fn is_heic_ftyp(bytes: &[u8]) -> bool {
-    let Some(raw) = bytes.get(..4) else {
+    let Some(brands) = ftyp_brands(bytes) else {
         return false;
     };
-    let size = u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as usize;
-    let Some(data) = bytes.get(8..size) else {
-        return false;
-    };
-    let Some(major) = data.get(..4) else {
-        return false;
-    };
+    let major = &brands[0];
     if matches!(major, b"msf1" | b"hevc" | b"hevx") {
         return false;
     }
-    let compat = data.get(8..).unwrap_or_default().as_chunks::<4>().0;
-    let has_brand = |target: &[&[u8]]| {
-        target.contains(&major)
-            || compat
-                .iter()
-                .any(|brand| target.contains(&brand.as_slice()))
-    };
-    let is_heic = has_brand(&[b"heic", b"heix", b"heim", b"heis"]);
-    let is_avif = has_brand(&[b"avif", b"avis"]);
+    let has_brand = |target: &[[u8; 4]]| brands.iter().any(|brand| target.contains(brand));
+    let is_heic = has_brand(&[*b"heic", *b"heix", *b"heim", *b"heis"]);
+    let is_avif = has_brand(&[*b"avif", *b"avis"]);
     is_heic || (major == b"mif1" && !is_avif)
 }
 
@@ -202,6 +202,7 @@ pub(crate) fn decode(bytes: &[u8], limits: &Limits) -> Result<SourceImage, Decod
         icc,
         exif,
         source_was_lossy: true,
+        narrow_depth: None,
         warnings,
     })
 }

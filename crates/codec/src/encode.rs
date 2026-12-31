@@ -1,4 +1,8 @@
+#[cfg(feature = "avif")]
+mod avif;
 mod jpeg;
+#[cfg(feature = "jxl")]
+mod jxl;
 mod metadata;
 mod pixel;
 mod png;
@@ -8,23 +12,19 @@ use std::borrow::Cow;
 
 use image::DynamicImage;
 
+#[cfg(feature = "jxl")]
+pub(crate) use jxl::recompress_jpeg;
 pub(crate) use metadata::JPEG_EXIF_MAX_SIZE;
 
 use crate::types::{
     EncodeError, EncodeOptions, InputFormat, Mode, OutputFormat, SourceImage, Warning,
 };
 
-const WEBP_MAX_DIM: u32 = 16_383;
-const JPEG_MAX_DIM: u32 = 65_500;
-
 pub(crate) fn encode(
     source: &SourceImage,
     options: &EncodeOptions,
 ) -> Result<(Vec<u8>, Vec<Warning>), EncodeError> {
     match (options.format, options.mode) {
-        (OutputFormat::Avif | OutputFormat::Jxl, _) => {
-            return Err(EncodeError::InvalidOptions("AVIF/JXL は M3 対象です"));
-        }
         (OutputFormat::Jpeg, Mode::Lossless) | (OutputFormat::Png, Mode::Lossy { .. }) => {
             return Err(EncodeError::InvalidOptions(
                 "この形式とモードの組み合わせは使えません",
@@ -38,14 +38,12 @@ pub(crate) fn encode(
         _ => {}
     }
 
-    match options.format {
-        OutputFormat::Webp if source.width() > WEBP_MAX_DIM || source.height() > WEBP_MAX_DIM => {
-            return Err(EncodeError::DimensionsTooLarge);
-        }
-        OutputFormat::Jpeg if source.width() > JPEG_MAX_DIM || source.height() > JPEG_MAX_DIM => {
-            return Err(EncodeError::DimensionsTooLarge);
-        }
-        _ => {}
+    if options
+        .format
+        .max_dimension()
+        .is_some_and(|max| source.width().max(source.height()) > max)
+    {
+        return Err(EncodeError::DimensionsTooLarge);
     }
 
     let source_gray = matches!(
@@ -63,7 +61,7 @@ pub(crate) fn encode(
     }
 
     let output_gray = match options.format {
-        OutputFormat::Webp => false,
+        OutputFormat::Webp | OutputFormat::Avif => false,
         OutputFormat::Jpeg => {
             source_gray
                 && !(has_transparency
@@ -72,7 +70,14 @@ pub(crate) fn encode(
                         .is_some_and(|bg| !pixel::is_achromatic(bg)))
         }
         OutputFormat::Png => source_gray,
-        OutputFormat::Avif | OutputFormat::Jxl => false,
+        // Both layouts are possible, so follow the profile.
+        OutputFormat::Jxl => {
+            source_gray
+                && source
+                    .icc
+                    .as_deref()
+                    .is_none_or(|icc| icc.get(16..20) == Some(b"GRAY"))
+        }
     };
     check_icc_match(source.icc.as_deref(), output_gray)?;
 
@@ -92,6 +97,8 @@ pub(crate) fn encode(
         warnings.push(Warning::GenerationLoss);
     }
 
+    #[cfg(any(feature = "avif", feature = "jxl"))]
+    let exif = source.exif.as_deref().filter(|_| !options.strip_exif);
     let raw_bytes = match options.format {
         OutputFormat::Jpeg => {
             let quality = match options.mode {
@@ -121,7 +128,7 @@ pub(crate) fn encode(
         OutputFormat::Png => png::encode(
             &source.image,
             options.effort,
-            source.bit_depth(),
+            source.sample_bits(),
             source.icc.is_some(),
         )?,
         OutputFormat::Webp => {
@@ -133,8 +140,21 @@ pub(crate) fn encode(
             };
             webp::encode(&working, options.mode, options.effort)?
         }
-        OutputFormat::Avif | OutputFormat::Jxl => {
-            return Err(EncodeError::InvalidOptions("AVIF/JXL は M3 対象です"));
+        #[cfg(feature = "avif")]
+        OutputFormat::Avif => {
+            let bytes = avif::encode(source, options.mode, options.effort, exif, &mut warnings)?;
+            return Ok((bytes, warnings));
+        }
+        #[cfg(feature = "jxl")]
+        OutputFormat::Jxl => {
+            let bytes = jxl::encode(source, output_gray, options.mode, options.effort, exif)?;
+            return Ok((bytes, warnings));
+        }
+        #[cfg(not(all(feature = "avif", feature = "jxl")))]
+        _ => {
+            return Err(EncodeError::InvalidOptions(
+                "このビルドはこの形式に対応していません",
+            ));
         }
     };
 
