@@ -1,0 +1,67 @@
+[Unit]
+Description=画像変換サーバー
+Wants=network-online.target
+After=network-online.target
+# 設定の誤りなどで起動できないときは、再試行を続けずに止める。
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/image-converter
+Environment=TEMP_DIR=/var/cache/image-converter
+EnvironmentFile=-/etc/image-converter.env
+Restart=on-failure
+RestartSec=3
+# サーバーは、終了の信号から約8秒で接続を打ち切る。
+TimeoutStopSec=15
+
+# 専用の一時的なユーザーで動かす。書き込めるのは下のCacheDirectoryだけ。
+DynamicUser=yes
+CacheDirectory=image-converter
+CacheDirectoryMode=0700
+UMask=0077
+
+# 大きな画像を同時に変換しても、OS全体のメモリを使い切らないようにする。
+MemoryMax=80%
+# 変換中の画像をコアダンプに残さない。
+LimitCORE=0
+
+# LAN内のアドレスとだけ通信する。ファイアウォールの代わりではなく、二重の備え。
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.0.0.0/8
+IPAddressAllow=172.16.0.0/12
+IPAddressAllow=192.168.0.0/16
+IPAddressAllow=169.254.0.0/16
+IPAddressAllow=fe80::/10
+IPAddressAllow=fc00::/7
+
+# 信用できない画像を扱うので、不要な権限をすべて外す。
+CapabilityBoundingSet=
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+NoNewPrivileges=yes
+PrivateDevices=yes
+PrivateTmp=yes
+PrivateUsers=yes
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectHome=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectProc=invisible
+ProtectSystem=strict
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

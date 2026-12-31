@@ -4,7 +4,7 @@ LAN内で使う、画像をできるだけ劣化させずに別形式へ変換�
 
 ## 現在の状態
 
-**ブラウザから画像を変換できます**（M3まで実装済み）。
+**ブラウザから画像を変換できます**（M4まで実装済み）。
 
 - 入力: PNG、JPEG、WebP、AVIF、TIFF、HEIC
 - 出力: JPEG（非可逆）、PNG（可逆）、WebP・AVIF・JXL（可逆・非可逆）
@@ -13,15 +13,90 @@ LAN内で使う、画像をできるだけ劣化させずに別形式へ変換�
 
 変換結果はサーバーに一時保存し、完了から30分後、またはサーバーの終了時に削除します。
 
+## 使い始める
+
+1. 下の「準備」を済ませ、配布物を作ります。画面を内蔵した1つの実行ファイルなので、動かすだけならRustもNode.jsもいりません。
+
+   ```sh
+   scripts/package.sh
+   ```
+
+   `dist/image-converter-<版>-<OS>-<CPU>.tar.gz`ができます。初回は数分かかります。同じ種類のCPUで、OSの版が同じか新しいマシンへ持っていけます。
+
+2. 展開して起動します。
+
+   ```sh
+   tar xzf image-converter-*.tar.gz
+   cd image-converter-*/
+   ./image-converter
+   ```
+
+3. ブラウザで <http://localhost:3000> を開きます。終了は`Ctrl+C`です。
+
+LAN内の別端末から開くときは、ブラウザに入力するIPアドレスや名前を指定して起動します。
+
+```sh
+ALLOWED_HOSTS=192.168.1.20 ./image-converter
+```
+
+配布物には、使っているライブラリのライセンス文（`THIRD_PARTY_LICENSES.txt`と`RUST_LIBRARY_LICENSES.html`）が入っています。このリポジトリ自体のライセンスは未設定です。HEICの読み込みに関わるHEVCには特許があるため、第三者へ配る前に専門家へ確認してください。
+
+## Ubuntuで常駐させる
+
+配布物を展開した場所で実行します。OSの起動時に自動で立ち上がり、異常終了したときは再起動します。
+
+```sh
+sudo ./install.sh
+```
+
+| したいこと | 操作 |
+|---|---|
+| 設定を変える | `/etc/image-converter.env`を編集し、`sudo systemctl restart image-converter` |
+| 状態を見る | `systemctl status image-converter` |
+| ログを見る | `journalctl -u image-converter` |
+| 更新する | 新しい配布物で`sudo ./install.sh`（設定は残ります） |
+| 削除する | `sudo ./uninstall.sh`（設定も消すなら`--purge`を付けます） |
+
+LAN内の別端末から使うには、次の2つが必要です。
+
+1. `/etc/image-converter.env`の`ALLOWED_HOSTS`に、ブラウザに入力するIPアドレスや名前を書いて再起動します。
+2. `ufw`を使っている場合は、LANからの接続を許可します。アドレス範囲は環境に合わせてください。
+
+   ```sh
+   sudo ufw allow from 192.168.1.0/24 to any port 3000 proto tcp
+   ```
+
+サービスは専用の一時的なユーザーで動き、書き込めるのは`/var/cache/image-converter`だけです。通信できる相手も、プライベートアドレスに限っています。メモリはOS全体の80%までで、超えると再起動し、変換中の画像と結果は失われます。
+
+## WSL2で使う
+
+1. リポジトリは`/mnt/c`ではなくLinux側（`~/`の下など）に置きます。
+2. 手順はUbuntuと同じです。Windows側のブラウザから <http://localhost:3000> で開けます。
+3. 常駐させるにはsystemdが必要です。`install.sh`が「systemdが動いていません」と表示したら、`/etc/wsl.conf`に次を書き、PowerShellで`wsl --shutdown`を実行してから開き直します。
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+4. LAN内の別端末から使うには、Windows側の設定も必要です。Windows 11 22H2以降なら、`%UserProfile%\.wslconfig`に次を書いて`wsl --shutdown`を実行し、Windowsのファイアウォール（Hyper-V）で3000番の受信を許可します。
+
+   ```ini
+   [wsl2]
+   networkingMode=mirrored
+   ```
+
+WSL2はWindowsを再起動しても自動では立ち上がりません。常時使うサーバーにはUbuntuを勧めます。**WSL2の手順は、まだ実機で確認していません。**
+
 ## 準備
+
+配布物を作るときと、開発するときに必要です。
 
 Rustはrustupで導入してください。使用するバージョンは`rust-toolchain.toml`に固定しています。
 
 - macOS: Xcode Command Line Tools、`brew install cmake nasm node`
 - Ubuntu: `sudo apt install build-essential cmake nasm pkg-config`、Node.js 26
-- WSL2: Ubuntuと同じ準備をします。リポジトリは`/mnt/c`ではなくLinux側に置いてください。Windows側のブラウザから`localhost:3000`で開けます。
-
-UbuntuとWSL2の手順は未検証です。WSL2の標準ネットワークではLAN内の別端末から接続できません。必要なら設計書のWSL2ネットワーク設定を確認してください。
+- WSL2: Ubuntuと同じです。
 
 ## 開発
 
@@ -41,20 +116,17 @@ npm run dev
 
 表示されたViteのURLを開きます。`/api`は`127.0.0.1:3000`へプロキシされます。Viteはブラウザの`Host`と`Origin`をそのまま転送し、サーバー側で一致を確認します。
 
-## 本番用ビルド
+## 一部の形式を外す
 
-フロントエンドを先にビルドしてからRustサーバーを起動します。生成された`frontend/dist`はサーバーバイナリに埋め込まれます。
+AVIFとJXLのライブラリ（C/C++）が不要なら、次のように外せます。CMakeもいりません。片方だけ使うときは`--features avif`か`--features jxl`を足します。
 
 ```sh
-cd frontend
-npm ci
-npm run build
-cd ..
-cargo build -p server --release
+(cd frontend && npm ci && npm run build)
+cargo build -p server --release --no-default-features
 ./target/release/server
 ```
 
-AVIFとJXLのライブラリ（C/C++）もビルドするため、初回は数分かかります。不要なら`--no-default-features`を付けると外せ、CMakeもいりません。片方だけ使うときは`--features avif`か`--features jxl`を足します。
+画面は`frontend/dist`からバイナリに埋め込まれるため、先にビルドします。
 
 ## 環境変数
 

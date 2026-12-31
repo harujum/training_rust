@@ -5,7 +5,7 @@
 - 設計: [docs/design.md](docs/design.md)
 - 技術調査と実測結果: [docs/feasibility.md](docs/feasibility.md)
 
-**現状: M3（AVIFの入出力とJXL出力）まで実装済み。** 出力は JPEG・PNG・WebP・AVIF・JXL、入力は PNG/JPEG/WebP/AVIF/TIFF/HEIC。
+**現状: M4（配布物とUbuntuでの常駐）まで実装済み。** 出力は JPEG・PNG・WebP・AVIF・JXL、入力は PNG/JPEG/WebP/AVIF/TIFF/HEIC。
 
 ## 守ること
 
@@ -30,6 +30,8 @@
 | `crates/codec` | 出力形式と可逆/非可逆対応。HTTPに依存させない |
 | `crates/codec/src/avif.rs`、`crates/jxl` | libavifとlibjxlの安全なラッパー。`unsafe`はここだけに置く。`crates/jxl/src/ffi.rs`は自作の宣言で、libjxlを更新したらヘッダーと照合する |
 | `crates/server` | axum。`handlers`（API）、`jobs`（待ち行列と上限）、`storage`（一時ファイル）、`security`（Host/Origin）、`config`（環境変数） |
+| `deploy` | systemdのユニット、導入・削除スクリプト。権限の制限を緩めない |
+| `scripts` | 配布物の作成（`package.sh`）と、CIでの導入テスト（`test-package.sh`） |
 | `frontend/src` | React + Vite。送信と状態取得は`jobQueue.ts`、文言は`messages.ts` |
 | `frontend/e2e` | Playwrightのブラウザテスト |
 
@@ -41,6 +43,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo build --workspace --release --locked
+scripts/package.sh                                         # 配布物を dist/ に作る
 
 cd frontend
 npm ci

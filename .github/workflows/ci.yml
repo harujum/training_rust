@@ -53,35 +53,13 @@ jobs:
         run: cargo clippy -p server --no-default-features --locked -- -D warnings
       - name: Rust tests
         run: cargo test --workspace --locked
-      - name: Rust release build
-        run: cargo build --workspace --release --locked
-
-      - name: Check server endpoints
-        shell: bash
-        run: |
-          set -euo pipefail
-          BIND_ADDR=127.0.0.1:3000 ./target/release/server >server.log 2>&1 &
-          server_pid=$!
-          cleanup() {
-            kill "$server_pid" 2>/dev/null || true
-            wait "$server_pid" 2>/dev/null || true
-          }
-          trap cleanup EXIT
-          for attempt in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:3000/api/health; then
-              break
-            fi
-            if ! kill -0 "$server_pid" 2>/dev/null; then
-              cat server.log
-              exit 1
-            fi
-            sleep 1
-          done
-          if ! curl --fail --silent http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'; then
-            cat server.log
-            exit 1
-          fi
-          curl --fail --silent http://127.0.0.1:3000/ | grep -q '<div id="root">'
+      - name: Check shell scripts
+        if: runner.os == 'Linux'
+        run: shellcheck deploy/*.sh scripts/*.sh
+      - name: Build the package
+        run: scripts/package.sh
+      - name: Install and use the package
+        run: scripts/test-package.sh
 
       - name: Install Playwright Chromium
         working-directory: frontend

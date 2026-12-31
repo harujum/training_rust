@@ -1,4 +1,14 @@
-use std::{future::IntoFuture, net::SocketAddr, process::ExitCode, sync::Arc, time::Duration};
+mod cli;
+
+use std::{
+    env,
+    future::IntoFuture,
+    io::{self, IsTerminal, Write},
+    net::SocketAddr,
+    process::ExitCode,
+    sync::Arc,
+    time::Duration,
+};
 
 use server::{Config, JobManager, app};
 use tokio::{net::TcpListener, runtime::Runtime, sync::oneshot};
@@ -9,7 +19,32 @@ use tracing_subscriber::EnvFilter;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(8);
 
 fn main() -> ExitCode {
+    match cli::parse(env::args_os().skip(1)) {
+        Ok(cli::Command::Serve) => serve_forever(),
+        Ok(cli::Command::Help) => print_line(cli::HELP),
+        Ok(cli::Command::Version) => {
+            print_line(concat!("image-converter ", env!("CARGO_PKG_VERSION")))
+        }
+        Err(error) => {
+            eprintln!("エラー: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// Unlike `println!`, a closed pipe (`--help | head -1`) does not panic.
+fn print_line(text: &str) -> ExitCode {
+    match writeln!(io::stdout(), "{text}") {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(_) => ExitCode::FAILURE,
+    }
+}
+
+fn serve_forever() -> ExitCode {
+    // No control characters in the journal or in redirected output. NO_COLOR stays honored.
+    let ansi = io::stdout().is_terminal() && env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
     tracing_subscriber::fmt()
+        .with_ansi(ansi)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
